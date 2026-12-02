@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Challenges - CodePath{% endblock %}
+{% block content %}
+<section class="recommendations">
+    <div class="page-heading">
+        <div>
+            <span class="step-label">CHALLENGE BOARD</span>
+            <h1>Find your next challenge</h1>
+        </div>
+        <a class="back-link" href="{{ url_for('dashboard') }}">← Dashboard</a>
+    </div>
+
+    <form class="level-picker" method="post" aria-label="Choose skill level">
+        <label {% if request.form.get('skill') == 'Beginner' %}class="selected"{% endif %}>
+            <input type="radio" name="skill" value="Beginner" {% if request.form.get('skill', 'Beginner') == 'Beginner' %}checked{% endif %}>
+            <span>01</span><strong>Beginner</strong><small>Build the fundamentals</small>
+        </label>
+        <label {% if request.form.get('skill') == 'Intermediate' %}class="selected"{% endif %}>
+            <input type="radio" name="skill" value="Intermediate" {% if request.form.get('skill') == 'Intermediate' %}checked{% endif %}>
+            <span>02</span><strong>Intermediate</strong><small>Strengthen problem solving</small>
+        </label>
+        <label {% if request.form.get('skill') == 'Advanced' %}class="selected"{% endif %}>
+            <input type="radio" name="skill" value="Advanced" {% if request.form.get('skill') == 'Advanced' %}checked{% endif %}>
+            <span>03</span><strong>Advanced</strong><small>Master complex logic</small>
+        </label>
+        <button class="button button-primary" type="submit">Show challenges <span aria-hidden="true">→</span></button>
+        <div class="category-picker">
+            <span>Question type</span>
+            <label><input type="radio" name="category" value="All" {% if request.form.get('category', 'All') == 'All' %}checked{% endif %}> All</label>
+            <label><input type="radio" name="category" value="Exam" {% if request.form.get('category') == 'Exam' %}checked{% endif %}> Exam</label>
+            <label><input type="radio" name="category" value="Real World" {% if request.form.get('category') == 'Real World' %}checked{% endif %}> Real world</label>
+        </div>
+    </form>
+
+    {% if questions %}
+        <div class="challenge-grid">
+            {% for question in questions %}
+                <article class="challenge-card">
+                    <div class="challenge-meta">
+                        <span>{{ question.category }} · {{ question.topic }}</span>
+                        <span class="difficulty difficulty-{{ question.difficulty|lower }}">{{ question.difficulty }}</span>
+                    </div>
+                    <h2>{{ question.title }}</h2>
+                    <p>{{ question.description }}</p>
+                    <a class="challenge-action" href="{{ url_for('challenge', question_id=question.id) }}">Open challenge <span>→</span></a>
+                </article>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="empty-state">
+            <span class="empty-icon">&lt;/&gt;</span>
+            <h2>Choose a level to begin</h2>
+            <p>Your tailored challenges will appear here.</p>
+        </div>
+    {% endif %}
+</section>
+{% endblock %}

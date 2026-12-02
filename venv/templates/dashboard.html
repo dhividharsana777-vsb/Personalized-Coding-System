@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Dashboard - CodePath{% endblock %}
+{% block content %}
+<section class="dashboard">
+    <div class="page-heading">
+        <div>
+            <span class="step-label">YOUR WORKSPACE</span>
+            <h1>Welcome back, {{ username }}</h1>
+        </div>
+        <a class="button button-primary" href="{{ url_for('recommendations') }}">Find a challenge <span aria-hidden="true">→</span></a>
+    </div>
+
+    <div class="dashboard-grid">
+        <article class="progress-card">
+            <div class="card-heading"><div><span>YOUR PROGRESS</span><h2>Learning journey</h2></div><span class="live-badge">Ready</span></div>
+            <div class="level-track">
+                <div class="level-node active"><span>01</span><strong>Easy</strong></div>
+                <div class="level-line"></div>
+                <div class="level-node"><span>02</span><strong>Medium</strong></div>
+                <div class="level-line"></div>
+                <div class="level-node"><span>03</span><strong>Hard</strong></div>
+            </div>
+        </article>
+        <article class="next-card">
+            <span class="next-label">NEXT UP</span>
+            <h2>Build your<br>coding momentum</h2>
+            <p>Choose a level and get a personalized set of practice questions.</p>
+            <a class="arrow-button" href="{{ url_for('recommendations') }}" aria-label="Open recommendations">→</a>
+        </article>
+    </div>
+
+    <div class="quick-actions">
+        <a href="{{ url_for('recommendations') }}"><span>01</span><div><strong>Browse challenges</strong><small>Explore all recommendations</small></div><b>→</b></a>
+        <a href="{{ url_for('logout') }}"><span>02</span><div><strong>Log out</strong><small>End this learning session</small></div><b>→</b></a>
+    </div>
+</section>
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Create account - CodePath{% endblock %}
+{% block content %}
+<section class="auth-layout">
+    <div class="auth-panel">
+        <a class="back-link" href="{{ url_for('home') }}">← Back home</a>
+        <div class="form-heading">
+            <span class="step-label">GET STARTED</span>
+            <h1>Create your profile</h1>
+            <p>Set up your learning space in less than a minute.</p>
+        </div>
+        <form class="auth-form" method="post">
+            <label for="username">Username</label>
+            <input id="username" name="username" placeholder="e.g. alexcoder" autocomplete="username" required>
+            <label for="email">Email address</label>
+            <input id="email" name="email" type="email" placeholder="you@example.com" autocomplete="email" required>
+            <button class="button button-primary button-full" type="submit">Create profile <span aria-hidden="true">→</span></button>
+        </form>
+    </div>
+    <aside class="auth-aside">
+        <div class="aside-orbit" aria-hidden="true"><span>&lt;/&gt;</span></div>
+        <blockquote>“Small, consistent practice is where real progress begins.”</blockquote>
+        <div class="aside-stats"><span><strong>Easy</strong> to begin</span><span><strong>3</strong> skill levels</span></div>
+    </aside>
+</section>
+{% endblock %}

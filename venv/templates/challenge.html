@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}{{ question.title }} - CodePath{% endblock %}
+{% block content %}
+<section class="challenge-page">
+    <div class="page-heading">
+        <div>
+            <span class="step-label">{{ question.topic|upper }}</span>
+            <h1>{{ question.title }}</h1>
+        </div>
+        <a class="back-link" href="{{ url_for('recommendations') }}">← Back to challenges</a>
+    </div>
+
+    <div class="challenge-layout">
+        <article class="problem-panel">
+            <div class="problem-meta">
+                <span class="difficulty difficulty-{{ question.difficulty|lower }}">{{ question.difficulty }}</span>
+                <span>Problem</span>
+            </div>
+            <h2>Task</h2>
+            <p>{{ question.description }}</p>
+            <div class="sample-box">
+                <span>WHAT YOU SHOULD BUILD</span>
+                <p>Write a program that produces the correct output for the given inputs or dataset.</p>
+            </div>
+        </article>
+
+        <article class="solution-panel">
+            <div class="solution-heading">
+                <div>
+                    <span>SOLUTION</span>
+                    <h2>Answer in any language</h2>
+                </div>
+            </div>
+            <div class="language-tabs" role="tablist" aria-label="Programming language">
+                {% for language in question.solutions %}
+                    <button type="button" class="language-tab {% if loop.first %}active{% endif %}" data-language="{{ language }}" role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ language }}</button>
+                {% endfor %}
+            </div>
+            {% for language, code in question.solutions.items() %}
+                <div class="code-panel {% if loop.first %}active{% endif %}" data-code-language="{{ language }}" role="tabpanel">
+                    <div class="code-toolbar">
+                        <span>{{ language }}</span>
+                        <button type="button" class="copy-button" data-copy="{{ language }}">Copy code</button>
+                    </div>
+                    <pre><code id="code-{{ loop.index0 }}">{{ code }}</code></pre>
+                    <div class="explanation-panel">
+                        <span class="explanation-label">HOW THIS {{ language|upper }} CODE WORKS</span>
+                        <ol class="explanation-steps">
+                            {% for step in language_guides[language] %}
+                                <li><span>{{ loop.index }}</span><p>{{ step }}</p></li>
+                            {% endfor %}
+                        </ol>
+                        <div class="logic-note">
+                            <strong>Problem logic</strong>
+                            <p>{{ question.description }} The solution first prepares the required values, applies the rules for <em>{{ question.topic }}</em>, and returns the expected answer.</p>
+                        </div>
+                    </div>
+                </div>
+            {% endfor %}
+        </article>
+    </div>
+</section>
+
+<script>
+    const tabs = document.querySelectorAll(".language-tab");
+    const panels = document.querySelectorAll(".code-panel");
+
+    tabs.forEach((tab) => {
+        tab.addEventListener("click", () => {
+            tabs.forEach((item) => {
+                item.classList.remove("active");
+                item.setAttribute("aria-selected", "false");
+            });
+            panels.forEach((panel) => panel.classList.remove("active"));
+
+            tab.classList.add("active");
+            tab.setAttribute("aria-selected", "true");
+            document.querySelector(`[data-code-language="${tab.dataset.language}"]`).classList.add("active");
+        });
+    });
+
+    document.querySelectorAll(".copy-button").forEach((button) => {
+        button.addEventListener("click", async () => {
+            const panel = button.closest(".code-panel");
+            await navigator.clipboard.writeText(panel.querySelector("code").textContent);
+            button.textContent = "Copied";
+            setTimeout(() => button.textContent = "Copy code", 1400);
+        });
+    });
+</script>
+{% endblock %}
