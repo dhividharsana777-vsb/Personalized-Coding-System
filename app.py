@@ -397,9 +397,59 @@ coding_questions = [
 ]
 
 
+ASSESSMENT_QUESTIONS = [
+    {
+        "id": 1,
+        "topic": "Logic",
+        "prompt": "A loop runs 4 times. What is its final counter value if it starts at 1?",
+        "options": ["3", "4", "5", "It never changes"],
+        "answer": "4"
+    },
+    {
+        "id": 2,
+        "topic": "Arrays",
+        "prompt": "What does an array let you store?",
+        "options": ["One unrelated value", "An ordered collection", "Only text", "Only whole numbers"],
+        "answer": "An ordered collection"
+    },
+    {
+        "id": 3,
+        "topic": "Conditions",
+        "prompt": "Which expression is true only when both conditions are true?",
+        "options": ["A OR B", "A AND B", "NOT A", "A XOR B"],
+        "answer": "A AND B"
+    },
+    {
+        "id": 4,
+        "topic": "Complexity",
+        "prompt": "A solution that checks every pair of items generally has what growth?",
+        "options": ["O(1)", "O(log n)", "O(n)", "O(n²)"],
+        "answer": "O(n²)"
+    },
+    {
+        "id": 5,
+        "topic": "Functions",
+        "prompt": "What is the main purpose of a function?",
+        "options": ["To repeat code everywhere", "To package reusable logic", "To remove variables", "To increase memory usage"],
+        "answer": "To package reusable logic"
+    },
+    {
+        "id": 6,
+        "topic": "Problem solving",
+        "prompt": "The best first step for an unfamiliar problem is usually to:",
+        "options": ["Start writing immediately", "Copy a solution", "Identify inputs and expected output", "Ignore edge cases"],
+        "answer": "Identify inputs and expected output"
+    }
+]
+
+
 @app.route("/")
 def home():
-    return render_template("index.html")
+    return render_template(
+        "index.html",
+        challenge_count=len(coding_questions),
+        language_count=len(LANGUAGE_GUIDES)
+    )
 
 
 @app.route("/register", methods=["GET", "POST"])
@@ -420,59 +470,40 @@ def dashboard():
 
     return render_template(
         "dashboard.html",
-        username=session["username"]
+        username=session["username"],
+        assessment=session.get("assessment"),
+        challenge_count=len(coding_questions)
     )
 
 
 @app.route("/recommendations", methods=["GET", "POST"])
 def recommendations():
-    if "username" not in session:
-        return redirect(url_for("register"))
+    valid_skills = {"Beginner": "Easy", "Intermediate": "Medium", "Advanced": "Hard"}
+    skill = request.values.get("skill", "Beginner")
+    if skill not in valid_skills:
+        skill = "Beginner"
+
+    category = request.values.get("category", "All")
+    valid_categories = {"All", "Exam", "Real World"}
+    if category not in valid_categories:
+        category = "All"
 
     recommended = [
-        q for q in coding_questions
-        if q["difficulty"] == "Easy"
+        question for question in coding_questions
+        if question["difficulty"] == valid_skills[skill]
+        and (category == "All" or question["category"] == category)
     ]
-
-    if request.method == "POST":
-        skill = request.form["skill"]
-        category = request.form.get("category", "All")
-
-        if skill == "Beginner":
-            recommended = [
-                q for q in coding_questions
-                if q["difficulty"] == "Easy"
-            ]
-
-        elif skill == "Intermediate":
-            recommended = [
-                q for q in coding_questions
-                if q["difficulty"] == "Medium"
-            ]
-
-        elif skill == "Advanced":
-            recommended = [
-                q for q in coding_questions
-                if q["difficulty"] == "Hard"
-            ]
-
-        if category != "All":
-            recommended = [
-                q for q in recommended
-                if q["category"] == category
-            ]
 
     return render_template(
         "recommendations.html",
-        questions=recommended
+        questions=recommended,
+        selected_skill=skill,
+        selected_category=category
     )
 
 
 @app.route("/challenge/<int:question_id>")
 def challenge(question_id):
-    if "username" not in session:
-        return redirect(url_for("register"))
-
     if question_id < 0 or question_id >= len(coding_questions):
         return redirect(url_for("recommendations"))
 
@@ -480,6 +511,51 @@ def challenge(question_id):
         "challenge.html",
         question=coding_questions[question_id],
         language_guides=LANGUAGE_GUIDES
+    )
+
+
+@app.route("/assessment", methods=["GET", "POST"])
+def assessment():
+    result = None
+    if request.method == "POST":
+        score = sum(
+            1
+            for question in ASSESSMENT_QUESTIONS
+            if request.form.get(str(question["id"])) == question["answer"]
+        )
+        total = len(ASSESSMENT_QUESTIONS)
+
+        if score >= 5:
+            level = "Advanced"
+            title = "Algorithm Navigator"
+            message = "You have strong fundamentals. Push into complex problem solving and data structures."
+            character = "Nova"
+        elif score >= 3:
+            level = "Intermediate"
+            title = "Logic Builder"
+            message = "Your core skills are taking shape. Focus on arrays, conditions, and complexity."
+            character = "Bolt"
+        else:
+            level = "Beginner"
+            title = "Code Explorer"
+            message = "Start with loops, functions, and small logic puzzles to build confidence."
+            character = "Sprout"
+
+        result = {
+            "score": score,
+            "total": total,
+            "percentage": round((score / total) * 100),
+            "level": level,
+            "title": title,
+            "message": message,
+            "character": character
+        }
+        session["assessment"] = result
+
+    return render_template(
+        "assessment.html",
+        questions=ASSESSMENT_QUESTIONS,
+        result=result
     )
 
 

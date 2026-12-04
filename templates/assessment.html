@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}Skill Assessment - CodePath{% endblock %}
+{% block content %}
+<section class="assessment-page">
+    <div class="page-heading">
+        <div>
+            <span class="step-label">DISCOVER YOUR LEVEL</span>
+            <h1>Quick skill assessment</h1>
+        </div>
+        {% if session.get("username") %}
+            <a class="back-link" href="{{ url_for('dashboard') }}">← Dashboard</a>
+        {% else %}
+            <a class="back-link" href="{{ url_for('home') }}">← Home</a>
+        {% endif %}
+    </div>
+
+    {% if result %}
+        <article class="assessment-result">
+            <div class="result-character" aria-hidden="true">
+                <span>{{ result.character[0] }}</span>
+            </div>
+            <div class="result-copy">
+                <span class="result-kicker">ASSESSMENT COMPLETE</span>
+                <h2>{{ result.title }}</h2>
+                <p>{{ result.message }}</p>
+            </div>
+            <div class="result-score">
+                <strong>{{ result.percentage }}%</strong>
+                <span>{{ result.score }}/{{ result.total }} correct</span>
+                <small>{{ result.level }} track</small>
+            </div>
+            <a class="button button-primary" href="{{ url_for('recommendations', skill=result.level) }}">Start {{ result.level.lower() }} practice <span>→</span></a>
+        </article>
+    {% else %}
+        <form class="assessment-form" method="post">
+            <div class="assessment-progress">
+                <span id="assessment-count" aria-live="polite">Question 1 of {{ questions|length }}</span>
+                <span>About 3 minutes</span>
+            </div>
+            <div class="assessment-progress-track" role="progressbar" aria-label="Assessment progress" aria-valuemin="1" aria-valuemax="{{ questions|length }}" aria-valuenow="1">
+                <span id="assessment-progress-fill" style="width: {{ 100 / (questions|length) }}%"></span>
+            </div>
+            {% for question in questions %}
+                <fieldset class="assessment-question assessment-step">
+                    <legend><span>{{ "%02d"|format(question.id) }}</span>{{ question.topic }}</legend>
+                    <h2 tabindex="-1">{{ question.prompt }}</h2>
+                    <div class="assessment-options">
+                        {% for option in question.options %}
+                            <label>
+                                <input type="radio" name="{{ question.id }}" value="{{ option }}" required>
+                                <span>{{ option }}</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                    <p class="assessment-error" role="alert" hidden>Please choose an answer before continuing.</p>
+                </fieldset>
+            {% endfor %}
+            <div class="assessment-controls">
+                <button class="button button-ghost assessment-back" type="button" disabled>← Previous</button>
+                <div class="assessment-control-right">
+                    <button class="button button-ghost assessment-next" type="button" hidden>Next question <span>→</span></button>
+                    <button class="button button-primary assessment-submit" type="submit">Reveal my skill level <span>→</span></button>
+                </div>
+            </div>
+        </form>
+        <script>
+            const assessmentForm = document.querySelector(".assessment-form");
+
+            if (assessmentForm) {
+                const steps = Array.from(assessmentForm.querySelectorAll(".assessment-step"));
+                const previousButton = assessmentForm.querySelector(".assessment-back");
+                const nextButton = assessmentForm.querySelector(".assessment-next");
+                const submitButton = assessmentForm.querySelector(".assessment-submit");
+                const questionCount = assessmentForm.querySelector("#assessment-count");
+                const progressBar = assessmentForm.querySelector('[role="progressbar"]');
+                const progressFill = assessmentForm.querySelector("#assessment-progress-fill");
+                let currentStep = 0;
+
+                assessmentForm.classList.add("is-stepped");
+
+                function showStep(index, moveFocus) {
+                    currentStep = index;
+                    steps.forEach((step, stepIndex) => {
+                        step.hidden = stepIndex !== currentStep;
+                        if (stepIndex === currentStep) {
+                            step.querySelector(".assessment-error").hidden = true;
+                        }
+                    });
+
+                    questionCount.textContent = `Question ${currentStep + 1} of ${steps.length}`;
+                    progressBar.setAttribute("aria-valuenow", String(currentStep + 1));
+                    progressFill.style.width = `${((currentStep + 1) / steps.length) * 100}%`;
+                    previousButton.disabled = currentStep === 0;
+                    nextButton.hidden = currentStep === steps.length - 1;
+                    submitButton.hidden = currentStep !== steps.length - 1;
+
+                    if (moveFocus) {
+                        steps[currentStep].querySelector("h2").focus();
+                    }
+                }
+
+                nextButton.addEventListener("click", () => {
+                    const selectedAnswer = steps[currentStep].querySelector('input[type="radio"]:checked');
+                    if (!selectedAnswer) {
+                        steps[currentStep].querySelector(".assessment-error").hidden = false;
+                        steps[currentStep].querySelector('input[type="radio"]').focus();
+                        return;
+                    }
+
+                    showStep(currentStep + 1, true);
+                });
+
+                previousButton.addEventListener("click", () => {
+                    if (currentStep > 0) {
+                        showStep(currentStep - 1, true);
+                    }
+                });
+
+                steps.forEach((step) => {
+                    step.addEventListener("change", () => {
+                        step.querySelector(".assessment-error").hidden = true;
+                    });
+                });
+
+                showStep(0, false);
+            }
+        </script>
+    {% endif %}
+</section>
+{% endblock %}
