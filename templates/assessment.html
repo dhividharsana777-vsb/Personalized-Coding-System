@@ -1,28 +1,25 @@
 {% extends "base.html" %}
-{% block title %}Skill Assessment - CodePath{% endblock %}
+{% block title %}Adaptive Assessment - CodePath{% endblock %}
 {% block content %}
-<section class="assessment-page">
+<section class="assessment-page" id="adaptive-assessment"
+         data-start-url="{{ url_for('start_assessment') }}"
+         data-answer-url="{{ url_for('submit_assessment_answer') }}"
+         data-draft-url="{{ url_for('save_assessment_draft') }}">
     <div class="page-heading">
         <div>
-            <span class="step-label">DISCOVER YOUR LEVEL</span>
-            <h1>Quick skill assessment</h1>
+            <span class="step-label">ADAPTIVE SKILL CHECK</span>
+            <h1>Find your next level</h1>
         </div>
-        {% if session.get("username") %}
-            <a class="back-link" href="{{ url_for('dashboard') }}">← Dashboard</a>
-        {% else %}
-            <a class="back-link" href="{{ url_for('home') }}">← Home</a>
-        {% endif %}
+        <a class="back-link" href="{{ url_for('dashboard') }}">← Dashboard</a>
     </div>
 
     {% if result %}
         <article class="assessment-result">
-            <div class="result-character" aria-hidden="true">
-                <span>{{ result.character[0] }}</span>
-            </div>
+            <div class="result-character" aria-hidden="true"><span>{{ result.character[0] }}</span></div>
             <div class="result-copy">
                 <span class="result-kicker">ASSESSMENT COMPLETE</span>
                 <h2>{{ result.title }}</h2>
-                <p>{{ result.message }}</p>
+                <p>{{ result.score }} of {{ result.total }} correct. Your suggested starting point is {{ result.level }}.</p>
             </div>
             <div class="result-score">
                 <strong>{{ result.percentage }}%</strong>
@@ -32,99 +29,449 @@
             <a class="button button-primary" href="{{ url_for('recommendations', skill=result.level) }}">Start {{ result.level.lower() }} practice <span>→</span></a>
         </article>
     {% else %}
-        <form class="assessment-form" method="post">
-            <div class="assessment-progress">
-                <span id="assessment-count" aria-live="polite">Question 1 of {{ questions|length }}</span>
-                <span>About 3 minutes</span>
+        <div class="adaptive-intro" id="assessment-intro">
+            <div class="adaptive-intro-copy">
+                <span class="next-label">A PERSONALIZED CHECK-IN</span>
+                <h2>Questions that respond to your answers.</h2>
+                <p>Difficulty adjusts as you go. Your results identify topic strengths and gaps, then shape your practice roadmap.</p>
+                <ul>
+                    <li>{{ config["ASSESSMENT_QUESTION_COUNT"] }} questions across loops, arrays, functions, conditions, OOP, and problem solving</li>
+                    <li>{{ config["ASSESSMENT_SECONDS"] }} seconds per question, including code-writing questions</li>
+                    <li>Difficulty-weighted scoring; code is checked for syntax and structure, never executed</li>
+                </ul>
+                <button class="button button-primary" id="assessment-start" type="button">Start adaptive assessment <span aria-hidden="true">→</span></button>
             </div>
-            <div class="assessment-progress-track" role="progressbar" aria-label="Assessment progress" aria-valuemin="1" aria-valuemax="{{ questions|length }}" aria-valuenow="1">
-                <span id="assessment-progress-fill" style="width: {{ 100 / (questions|length) }}%"></span>
-            </div>
-            {% for question in questions %}
-                <fieldset class="assessment-question assessment-step">
-                    <legend><span>{{ "%02d"|format(question.id) }}</span>{{ question.topic }}</legend>
-                    <h2 tabindex="-1">{{ question.prompt }}</h2>
-                    <div class="assessment-options">
-                        {% for option in question.options %}
-                            <label>
-                                <input type="radio" name="{{ question.id }}" value="{{ option }}" required>
-                                <span>{{ option }}</span>
-                            </label>
-                        {% endfor %}
-                    </div>
-                    <p class="assessment-error" role="alert" hidden>Please choose an answer before continuing.</p>
-                </fieldset>
-            {% endfor %}
-            <div class="assessment-controls">
-                <button class="button button-ghost assessment-back" type="button" disabled>← Previous</button>
-                <div class="assessment-control-right">
-                    <button class="button button-ghost assessment-next" type="button" hidden>Next question <span>→</span></button>
-                    <button class="button button-primary assessment-submit" type="submit">Reveal my skill level <span>→</span></button>
+            <div class="adaptive-intro-mark" aria-hidden="true"><span>01</span><strong>Easy</strong><i></i><strong>Medium</strong><i></i><strong>Hard</strong></div>
+        </div>
+
+        <section class="adaptive-session" id="assessment-session" hidden aria-live="polite">
+            <div class="assessment-session-top">
+                <div>
+                    <span class="step-label" id="assessment-topic">LOOPS</span>
+                    <h2 id="assessment-question-title">Loading question…</h2>
+                </div>
+                <div class="assessment-timer" id="assessment-timer" role="timer" aria-live="off">
+                    <span id="assessment-timer-label">TIME LEFT</span><strong id="assessment-seconds">--</strong>
                 </div>
             </div>
-        </form>
-        <script>
-            const assessmentForm = document.querySelector(".assessment-form");
+            <div class="assessment-progress">
+                <span id="assessment-count">Question 1 of {{ config["ASSESSMENT_QUESTION_COUNT"] }}</span>
+                <span class="difficulty" id="assessment-difficulty">Easy</span>
+            </div>
+            <div class="assessment-progress-track" role="progressbar" aria-label="Assessment progress" aria-valuemin="1" aria-valuemax="{{ config['ASSESSMENT_QUESTION_COUNT'] }}" aria-valuenow="1">
+                <span id="assessment-progress-fill" style="width: 10%"></span>
+            </div>
+            <form id="assessment-answer-form" class="adaptive-answer-form">
+                <div id="assessment-answer-input"></div>
+                <div class="assessment-feedback" id="assessment-feedback" role="status" hidden></div>
+                <div class="assessment-controls">
+                    <span class="assessment-points" id="assessment-points"></span>
+                    <button class="button button-ghost" type="button" id="assessment-previous" hidden>← Previous</button>
+                    <button class="button button-primary" type="submit" id="assessment-submit">Submit answer <span aria-hidden="true">→</span></button>
+                    <button class="button button-primary" type="button" id="assessment-next" hidden><span id="assessment-next-label">Continue</span> <span aria-hidden="true">→</span></button>
+                </div>
+                <p class="assessment-save-status" id="assessment-save-status" role="status" aria-live="polite">Answers save as you work.</p>
+            </form>
+        </section>
 
-            if (assessmentForm) {
-                const steps = Array.from(assessmentForm.querySelectorAll(".assessment-step"));
-                const previousButton = assessmentForm.querySelector(".assessment-back");
-                const nextButton = assessmentForm.querySelector(".assessment-next");
-                const submitButton = assessmentForm.querySelector(".assessment-submit");
-                const questionCount = assessmentForm.querySelector("#assessment-count");
-                const progressBar = assessmentForm.querySelector('[role="progressbar"]');
-                const progressFill = assessmentForm.querySelector("#assessment-progress-fill");
-                let currentStep = 0;
-
-                assessmentForm.classList.add("is-stepped");
-
-                function showStep(index, moveFocus) {
-                    currentStep = index;
-                    steps.forEach((step, stepIndex) => {
-                        step.hidden = stepIndex !== currentStep;
-                        if (stepIndex === currentStep) {
-                            step.querySelector(".assessment-error").hidden = true;
-                        }
-                    });
-
-                    questionCount.textContent = `Question ${currentStep + 1} of ${steps.length}`;
-                    progressBar.setAttribute("aria-valuenow", String(currentStep + 1));
-                    progressFill.style.width = `${((currentStep + 1) / steps.length) * 100}%`;
-                    previousButton.disabled = currentStep === 0;
-                    nextButton.hidden = currentStep === steps.length - 1;
-                    submitButton.hidden = currentStep !== steps.length - 1;
-
-                    if (moveFocus) {
-                        steps[currentStep].querySelector("h2").focus();
-                    }
-                }
-
-                nextButton.addEventListener("click", () => {
-                    const selectedAnswer = steps[currentStep].querySelector('input[type="radio"]:checked');
-                    if (!selectedAnswer) {
-                        steps[currentStep].querySelector(".assessment-error").hidden = false;
-                        steps[currentStep].querySelector('input[type="radio"]').focus();
-                        return;
-                    }
-
-                    showStep(currentStep + 1, true);
-                });
-
-                previousButton.addEventListener("click", () => {
-                    if (currentStep > 0) {
-                        showStep(currentStep - 1, true);
-                    }
-                });
-
-                steps.forEach((step) => {
-                    step.addEventListener("change", () => {
-                        step.querySelector(".assessment-error").hidden = true;
-                    });
-                });
-
-                showStep(0, false);
-            }
-        </script>
+        <section class="assessment-complete" id="assessment-complete" hidden>
+            <span class="result-kicker">YOUR ADAPTIVE RESULTS</span>
+            <div class="assessment-complete-heading">
+                <div><h2 id="assessment-level">Your result</h2><p id="assessment-summary"></p></div>
+                <strong class="assessment-final-score" id="assessment-final-score"></strong>
+            </div>
+            <div class="assessment-result-metrics">
+                <article><span>ACCURACY</span><strong id="assessment-accuracy"></strong></article>
+                <article><span>QUESTIONS</span><strong id="assessment-question-count"></strong></article>
+                <article><span>TIME SPENT</span><strong id="assessment-completion-time"></strong></article>
+            </div>
+            <div class="result-insights">
+                <article><span>WEAK AREAS TO PRACTICE</span><div id="assessment-weak-areas"></div></article>
+                <article><span>STRONG AREAS TO BUILD ON</span><div id="assessment-strong-areas"></div></article>
+            </div>
+            <section class="assessment-topic-analysis">
+                <h3>Topic-by-topic skill analysis</h3>
+                <div id="assessment-topic-analysis-list"></div>
+            </section>
+            <section class="assessment-recommendations">
+                <h3>Your next practice steps</h3>
+                <div id="assessment-recommendations-list"></div>
+            </section>
+            <p class="assessment-improvement" id="assessment-improvement"></p>
+            <div class="assessment-result-actions">
+                <a class="button button-primary" href="{{ url_for('dashboard') }}">Open my learning dashboard <span aria-hidden="true">→</span></a>
+                <a class="button button-ghost" href="{{ url_for('recommendations') }}">Explore recommended practice</a>
+            </div>
+        </section>
+        <p class="assessment-api-error" id="assessment-api-error" role="alert" hidden></p>
     {% endif %}
 </section>
+
+<script>
+(() => {
+    const root = document.querySelector("#adaptive-assessment");
+    const startButton = document.querySelector("#assessment-start");
+    if (!root || !startButton) return;
+
+    const intro = document.querySelector("#assessment-intro");
+    const sessionPanel = document.querySelector("#assessment-session");
+    const completePanel = document.querySelector("#assessment-complete");
+    const answerForm = document.querySelector("#assessment-answer-form");
+    const answerInput = document.querySelector("#assessment-answer-input");
+    const submitButton = document.querySelector("#assessment-submit");
+    const previousButton = document.querySelector("#assessment-previous");
+    const nextButton = document.querySelector("#assessment-next");
+    const nextLabel = document.querySelector("#assessment-next-label");
+    const errorPanel = document.querySelector("#assessment-api-error");
+    const saveStatus = document.querySelector("#assessment-save-status");
+    let attemptId = null;
+    let activeQuestion = null;
+    let visibleIndex = 0;
+    const questionHistory = [];
+    let countdown = null;
+    let secondsRemaining = 0;
+    let draftTimer = null;
+
+    async function postJson(url, payload) {
+        const response = await fetch(url, {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(payload)
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "The request could not be completed.");
+        return data;
+    }
+
+    function showError(message) {
+        errorPanel.textContent = message;
+        errorPanel.hidden = false;
+        submitButton.disabled = false;
+    }
+
+    function makeRecord(question) {
+        return {
+            question,
+            answer: question.kind === "code" ? question.starter : "",
+            submitted: false,
+            correct: false,
+            feedback: "",
+            pointsEarned: 0
+        };
+    }
+
+    function readActiveAnswer() {
+        const record = questionHistory[activeQuestion.index];
+        if (activeQuestion.kind === "mcq") {
+            const selected = answerForm.querySelector('input[name="answer"]:checked');
+            return selected ? selected.value : record.answer;
+        }
+        const editor = answerForm.querySelector("#assessment-code-answer");
+        return editor ? editor.value : record.answer;
+    }
+
+    async function persistDraft() {
+        if (!activeQuestion || questionHistory[activeQuestion.index].submitted) return true;
+        const record = questionHistory[activeQuestion.index];
+        record.answer = readActiveAnswer();
+        saveStatus.textContent = "Saving answer…";
+        try {
+            await postJson(root.dataset.draftUrl, {
+                attempt_id: attemptId,
+                question_id: activeQuestion.id,
+                answer: record.answer
+            });
+            saveStatus.textContent = "Answer saved automatically.";
+            return true;
+        } catch (error) {
+            saveStatus.textContent = "Answer could not be saved.";
+            showError(error.message);
+            return false;
+        }
+    }
+
+    function scheduleDraftSave() {
+        if (!activeQuestion || visibleIndex !== activeQuestion.index) return;
+        const record = questionHistory[activeQuestion.index];
+        if (record.submitted) return;
+        record.answer = readActiveAnswer();
+        saveStatus.textContent = "Unsaved changes…";
+        window.clearTimeout(draftTimer);
+        draftTimer = window.setTimeout(persistDraft, 400);
+        errorPanel.hidden = true;
+    }
+
+    function renderQuestion(index) {
+        const record = questionHistory[index];
+        const question = record.question;
+        visibleIndex = index;
+        const isActiveQuestion = index === activeQuestion.index && !record.submitted;
+        sessionPanel.hidden = false;
+        completePanel.hidden = true;
+        document.querySelector("#assessment-topic").textContent = question.topic.toUpperCase();
+        const title = document.querySelector("#assessment-question-title");
+        title.textContent = question.prompt;
+        title.classList.remove("question-enter");
+        void title.offsetWidth;
+        title.classList.add("question-enter");
+        document.querySelector("#assessment-count").textContent =
+            `Question ${question.index + 1} of ${question.total}`;
+        document.querySelector("#assessment-difficulty").textContent = question.difficulty;
+        document.querySelector("#assessment-difficulty").className =
+            `difficulty difficulty-${question.difficulty.toLowerCase()}`;
+        const progress = ((question.index + 1) / question.total) * 100;
+        const bar = document.querySelector('[role="progressbar"]');
+        bar.setAttribute("aria-valuenow", String(question.index + 1));
+        document.querySelector("#assessment-progress-fill").style.width = `${progress}%`;
+        document.querySelector("#assessment-timer-label").textContent =
+            isActiveQuestion ? "TIME LEFT" : "NEXT QUESTION TIME";
+        document.querySelector("#assessment-feedback").hidden = true;
+        const feedback = document.querySelector("#assessment-feedback");
+        const points = document.querySelector("#assessment-points");
+        points.textContent = record.submitted
+            ? `${record.pointsEarned} point${record.pointsEarned === 1 ? "" : "s"} earned`
+            : "";
+        submitButton.hidden = !isActiveQuestion;
+        submitButton.disabled = false;
+        previousButton.hidden = index === 0;
+        nextButton.hidden = isActiveQuestion;
+        nextLabel.textContent = index < activeQuestion.index ? "Next question" : "Continue";
+        answerInput.replaceChildren();
+
+        if (question.kind === "mcq") {
+            question.options.forEach((option, index) => {
+                const label = document.createElement("label");
+                const input = document.createElement("input");
+                input.type = "radio";
+                input.name = "answer";
+                input.value = option;
+                input.required = true;
+                input.checked = record.answer === option;
+                input.disabled = !isActiveQuestion;
+                const text = document.createElement("span");
+                text.textContent = option;
+                label.append(input, text);
+                answerInput.append(label);
+            });
+        } else {
+            const label = document.createElement("label");
+            label.className = "code-answer-label";
+            label.htmlFor = "assessment-code-answer";
+            label.textContent = `${question.language} answer`;
+            const editor = document.createElement("textarea");
+            editor.id = "assessment-code-answer";
+            editor.name = "answer";
+            editor.rows = 9;
+            editor.maxLength = 8000;
+            editor.spellcheck = false;
+            editor.autocomplete = "off";
+            editor.value = record.answer;
+            editor.required = true;
+            editor.disabled = !isActiveQuestion;
+            answerInput.append(label, editor);
+        }
+        if (record.submitted) {
+            feedback.hidden = false;
+            feedback.className = `assessment-feedback ${record.correct ? "feedback-correct" : "feedback-incorrect"}`;
+            feedback.textContent = `${record.correct ? "Correct. " : "Review this. "}${record.feedback}`;
+        }
+    }
+
+    function startTimer(duration) {
+        window.clearInterval(countdown);
+        secondsRemaining = duration;
+        const display = document.querySelector("#assessment-seconds");
+        const timer = document.querySelector("#assessment-timer");
+        const tick = () => {
+            display.textContent = String(secondsRemaining);
+            timer.classList.toggle("timer-warning", secondsRemaining <= 10);
+            if (secondsRemaining <= 0) {
+                window.clearInterval(countdown);
+                sendAnswer("", true);
+                return;
+            }
+            secondsRemaining -= 1;
+        };
+        tick();
+        countdown = window.setInterval(tick, 1000);
+    }
+
+    function renderTopics(target, topics, scores) {
+        target.replaceChildren();
+        if (!topics.length) {
+            const message = document.createElement("p");
+            message.textContent = "Keep practicing to build a clearer topic profile.";
+            target.append(message);
+            return;
+        }
+        topics.forEach((topic) => {
+            const item = document.createElement("a");
+            item.className = "result-topic-link";
+            item.href = `/recommendations?topic=${encodeURIComponent(topic)}`;
+            item.textContent = `${topic} · ${scores[topic]}%`;
+            target.append(item);
+        });
+    }
+
+    function renderTopicAnalysis(analysis) {
+        const target = document.querySelector("#assessment-topic-analysis-list");
+        target.replaceChildren();
+        Object.entries(analysis).forEach(([topic, stats]) => {
+            const row = document.createElement("div");
+            row.className = "assessment-topic-row";
+            const name = document.createElement("a");
+            name.href = `/recommendations?topic=${encodeURIComponent(topic)}`;
+            name.textContent = topic;
+            const score = document.createElement("strong");
+            score.textContent = stats.accuracy === null
+                ? "Not assessed"
+                : `${stats.accuracy}% · ${stats.correct}/${stats.answered}`;
+            const track = document.createElement("span");
+            track.className = "assessment-topic-track";
+            const fill = document.createElement("span");
+            fill.style.width = `${stats.accuracy === null ? 0 : stats.accuracy}%`;
+            track.append(fill);
+            row.append(name, score, track);
+            target.append(row);
+        });
+    }
+
+    function renderRecommendations(items) {
+        const target = document.querySelector("#assessment-recommendations-list");
+        target.replaceChildren();
+        items.forEach((item) => {
+            const article = document.createElement("article");
+            article.className = "assessment-recommendation";
+            const link = document.createElement("a");
+            link.href = `/recommendations?topic=${encodeURIComponent(item.topic)}`;
+            link.textContent = `${item.topic} · ${item.accuracy}%`;
+            const suggestion = document.createElement("p");
+            suggestion.textContent = item.practice_task;
+            article.append(link, suggestion);
+            target.append(article);
+        });
+    }
+
+    function formatDuration(seconds) {
+        const minutes = Math.floor(seconds / 60);
+        const remainingSeconds = seconds % 60;
+        return `${minutes}:${String(remainingSeconds).padStart(2, "0")}`;
+    }
+
+    function renderResult(result) {
+        window.clearInterval(countdown);
+        sessionPanel.hidden = true;
+        completePanel.hidden = false;
+        document.querySelector("#assessment-level").textContent = `${result.level} learning path`;
+        document.querySelector("#assessment-summary").textContent =
+            `${result.score_points} of ${result.max_points} difficulty-weighted points. ${result.xp_earned} XP earned.`;
+        document.querySelector("#assessment-final-score").textContent = `${result.percentage}%`;
+        document.querySelector("#assessment-accuracy").textContent = `${result.accuracy_percent}%`;
+        document.querySelector("#assessment-question-count").textContent =
+            `${result.correct_count}/${result.question_count} correct`;
+        document.querySelector("#assessment-completion-time").textContent =
+            formatDuration(result.completion_seconds);
+        renderTopics(document.querySelector("#assessment-weak-areas"), result.weak_topics, result.topic_scores);
+        renderTopics(document.querySelector("#assessment-strong-areas"), result.strong_topics, result.topic_scores);
+        renderTopicAnalysis(result.topic_analysis);
+        renderRecommendations(result.recommendations);
+        const changes = Object.entries(result.improvement);
+        document.querySelector("#assessment-improvement").textContent = changes.length
+            ? `Since your previous assessment: ${changes.map(([topic, delta]) =>
+                `${topic} ${delta >= 0 ? "+" : ""}${delta}%`).join(" · ")}`
+            : "Your topic performance is now saved as the baseline for tracking future improvement.";
+    }
+
+    async function sendAnswer(answer, timedOut) {
+        if (!activeQuestion) return;
+        const questionBeingAnswered = activeQuestion;
+        const submittedRecord = questionHistory[questionBeingAnswered.index];
+        if (submittedRecord.submitted || submittedRecord.submitting) return;
+        submittedRecord.submitting = true;
+        window.clearInterval(countdown);
+        window.clearTimeout(draftTimer);
+        submitButton.disabled = true;
+        try {
+            const response = await postJson(root.dataset.answerUrl, {
+                attempt_id: attemptId,
+                question_id: questionBeingAnswered.id,
+                answer: timedOut ? "" : answer,
+                timed_out: timedOut
+            });
+            submittedRecord.answer = timedOut ? "" : answer;
+            submittedRecord.submitted = true;
+            submittedRecord.correct = response.correct;
+            submittedRecord.feedback = response.feedback;
+            submittedRecord.pointsEarned = response.points_earned;
+            if (response.finished) {
+                renderResult(response.result);
+            } else {
+                activeQuestion = response.question;
+                questionHistory[activeQuestion.index] = makeRecord(activeQuestion);
+                startTimer(activeQuestion.seconds);
+                renderQuestion(questionBeingAnswered.index);
+            }
+        } catch (error) {
+            submittedRecord.submitting = false;
+            showError(error.message);
+            startTimer(Math.max(1, secondsRemaining));
+        }
+    }
+
+    startButton.addEventListener("click", async () => {
+        startButton.disabled = true;
+        errorPanel.hidden = true;
+        try {
+            const data = await postJson(root.dataset.startUrl, {});
+            attemptId = data.attempt_id;
+            activeQuestion = data.question;
+            questionHistory[0] = makeRecord(activeQuestion);
+            intro.hidden = true;
+            renderQuestion(0);
+            startTimer(activeQuestion.seconds);
+        } catch (error) {
+            showError(error.message);
+            startButton.disabled = false;
+        }
+    });
+
+    answerForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (visibleIndex !== activeQuestion.index) return;
+        if (activeQuestion.kind === "mcq") {
+            const selected = answerForm.querySelector('input[name="answer"]:checked');
+            if (!selected) {
+                showError("Choose an answer before submitting.");
+                return;
+            }
+            sendAnswer(selected.value, false);
+        } else {
+            const editor = answerForm.querySelector("#assessment-code-answer");
+            if (!editor.value.trim()) {
+                showError("Enter your code before submitting.");
+                return;
+            }
+            sendAnswer(editor.value, false);
+        }
+    });
+
+    answerInput.addEventListener("input", scheduleDraftSave);
+    answerInput.addEventListener("change", scheduleDraftSave);
+
+    previousButton.addEventListener("click", async () => {
+        if (visibleIndex <= 0) return;
+        if (visibleIndex === activeQuestion.index) {
+            window.clearTimeout(draftTimer);
+            if (!await persistDraft()) return;
+        }
+        renderQuestion(visibleIndex - 1);
+    });
+
+    nextButton.addEventListener("click", () => {
+        if (visibleIndex < activeQuestion.index) {
+            renderQuestion(visibleIndex + 1);
+        }
+    });
+})();
+</script>
 {% endblock %}

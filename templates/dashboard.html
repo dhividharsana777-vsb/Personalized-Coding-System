@@ -1,49 +1,246 @@
 {% extends "base.html" %}
-{% block title %}Dashboard - CodePath{% endblock %}
+{% block title %}Learning Dashboard - CodePath{% endblock %}
 {% block content %}
 <section class="dashboard">
     <div class="page-heading">
         <div>
-            <span class="step-label">YOUR WORKSPACE</span>
+            <span class="step-label">YOUR ADAPTIVE LEARNING SPACE</span>
             <h1>Welcome back, {{ username }}</h1>
+            <p class="dashboard-subtitle">A learning plan shaped by your assessment and practice history.</p>
         </div>
-        <a class="button button-primary" href="{{ url_for('recommendations') }}">Find a challenge <span aria-hidden="true">→</span></a>
+        <a class="button button-primary" href="{{ url_for('assessment') }}">Update my learning path <span aria-hidden="true">→</span></a>
     </div>
 
-    <div class="dashboard-grid">
-        <article class="progress-card">
-            <div class="card-heading"><div><span>YOUR PROGRESS</span><h2>Learning journey</h2></div><span class="live-badge">Ready</span></div>
-            <div class="level-track">
-                <div class="level-node active"><span>01</span><strong>Easy</strong></div>
-                <div class="level-line"></div>
-                <div class="level-node"><span>02</span><strong>Medium</strong></div>
-                <div class="level-line"></div>
-                <div class="level-node"><span>03</span><strong>Hard</strong></div>
+    <div class="dashboard-metrics">
+        <article class="metric-card">
+            <span>OVERALL SCORE</span>
+            <strong>{{ overall_score|string + '%' if overall_score is not none else '—' }}</strong>
+            <small>{{ assessment_count }} completed assessment{{ '' if assessment_count == 1 else 's' }}</small>
+        </article>
+        <article class="metric-card metric-violet">
+            <span>CURRENT LEVEL</span>
+            <strong>{{ current_level }}</strong>
+            <small>{{ 'Based on your latest result' if assessment else 'Take an assessment to get started' }}</small>
+        </article>
+        <article class="metric-card metric-cyan">
+            <span>EXPERIENCE POINTS</span>
+            <strong>{{ xp }} XP</strong>
+            <small>{{ completion_count }} challenge{{ '' if completion_count == 1 else 's' }} completed</small>
+        </article>
+        <article class="metric-card metric-gold">
+            <span>DAILY STREAK</span>
+            <strong>{{ streak }} day{{ '' if streak == 1 else 's' }}</strong>
+            <small>Practice today to keep your streak active</small>
+        </article>
+    </div>
+
+    <article class="dashboard-panel weekly-activity-panel" aria-labelledby="weekly-activity-title">
+        <div class="panel-heading">
+            <div>
+                <span class="next-label">YOUR LAST SEVEN DAYS</span>
+                <h2 id="weekly-activity-title">Weekly activity</h2>
+            </div>
+            <span class="panel-caption">{{ weekly_activity_total }} learning action{{ '' if weekly_activity_total == 1 else 's' }}</span>
+        </div>
+        <div class="weekly-activity-chart" role="group" aria-label="Learning activity from {{ weekly_activity[0].date }} to {{ weekly_activity[-1].date }}">
+            {% for day in weekly_activity %}
+                <div class="weekly-activity-day">
+                    <span class="weekly-activity-count">{{ day.count }}</span>
+                    <div class="weekly-activity-track" role="img" aria-label="{{ day.date }}: {{ day.count }} learning action{{ '' if day.count == 1 else 's' }}">
+                        <i style="height: {{ day.bar_height }}%"></i>
+                    </div>
+                    <span class="weekly-activity-label">{{ day.label }}</span>
+                </div>
+            {% endfor %}
+        </div>
+        <p class="weekly-activity-note">Assessments, completed challenges, and finished daily goals are counted from your saved activity.</p>
+    </article>
+
+    <div class="dashboard-content-grid">
+        <article class="dashboard-panel learning-chart-panel">
+            <div class="panel-heading">
+                <div><span class="next-label">MEASURED PROGRESS</span><h2>Assessment history</h2></div>
+                <span class="panel-caption">{{ assessment_count }} saved</span>
+            </div>
+            {% if graph_points %}
+                <svg class="progress-chart" viewBox="0 0 400 130" role="img" aria-label="Assessment scores over time">
+                    <line x1="24" y1="16" x2="376" y2="16"></line>
+                    <line x1="24" y1="60" x2="376" y2="60"></line>
+                    <line x1="24" y1="104" x2="376" y2="104"></line>
+                    <polyline points="{{ graph_line }}"></polyline>
+                    {% for point in graph_points %}
+                        <circle cx="{{ point.x }}" cy="{{ point.y }}" r="4"><title>{{ point.score }}%</title></circle>
+                    {% endfor %}
+                </svg>
+                <div class="chart-date-labels"><span>{{ history[0].created_at }}</span><span>{{ history[-1].created_at }}</span></div>
+            {% else %}
+                <div class="chart-empty">
+                    <span aria-hidden="true">↗</span>
+                    <p>Your progress graph appears after you finish your first adaptive assessment.</p>
+                    <a href="{{ url_for('assessment') }}">Take the assessment →</a>
+                </div>
+            {% endif %}
+        </article>
+
+        <article class="dashboard-panel daily-goal-panel">
+            <div class="panel-heading">
+                <div><span class="next-label">TODAY'S FOCUS</span><h2>One small step</h2></div>
+                <span class="goal-day">{{ daily_task.task_date }}</span>
+            </div>
+            <span class="daily-task-topic">{{ daily_task.topic }}</span>
+            <p>{{ daily_task.title }}</p>
+            {% if daily_task.completed_at %}
+                <span class="daily-task-complete">Today's task complete</span>
+            {% else %}
+                <div class="daily-task-actions">
+                    <a href="{{ url_for('recommendations', topic=daily_task.topic) }}">Find a related challenge</a>
+                    <form method="post" action="{{ url_for('complete_daily_task') }}">
+                        <button class="button button-ghost" type="submit">Mark task done · +10 XP</button>
+                    </form>
+                </div>
+            {% endif %}
+        </article>
+    </div>
+
+    <div class="dashboard-content-grid topic-roadmap-grid">
+        <article class="dashboard-panel topic-analysis">
+            <div class="panel-heading">
+                <div><span class="next-label">BASED ON YOUR ANSWERS</span><h2>Topic analysis</h2></div>
+                <span class="panel-caption">Latest assessment</span>
+            </div>
+            {% if assessment %}
+                <div class="topic-performance-list">
+                    {% for topic, score in topic_performance.items() %}
+                        <a class="topic-performance {% if score is not none and score < 70 %}topic-performance-weak{% elif score is not none %}topic-performance-strong{% endif %}" href="{{ url_for('recommendations', topic=topic) }}">
+                            <span>{{ topic }}</span>
+                            {% if score is not none %}
+                                <span class="topic-bar" role="img" aria-label="{{ score }} percent">
+                                    <i style="width: {{ score }}%"></i>
+                                </span>
+                                <strong>{{ score }}%</strong>
+                            {% else %}
+                                <span class="topic-no-data">Not measured yet</span>
+                            {% endif %}
+                        </a>
+                    {% endfor %}
+                </div>
+                <div class="topic-insight-row">
+                    <div><span>Focus next</span><strong>{{ weak_topics|join(', ') if weak_topics else 'No gaps below 70%' }}</strong></div>
+                    <div><span>Strong areas</span><strong>{{ strong_topics|join(', ') if strong_topics else 'Keep building evidence' }}</strong></div>
+                </div>
+            {% else %}
+                <div class="chart-empty">
+                    <span aria-hidden="true">◎</span>
+                    <p>Topic scores are calculated from your own answers, not estimated from a profile.</p>
+                    <a href="{{ url_for('assessment') }}">Measure my skills →</a>
+                </div>
+            {% endif %}
+        </article>
+
+        <article class="dashboard-panel roadmap-panel">
+            <div class="panel-heading">
+                <div><span class="next-label">DYNAMIC LEARNING ENGINE</span><h2>Your roadmap</h2></div>
+                <span class="panel-caption">Updated from your results</span>
+            </div>
+            <div class="roadmap-stages" aria-label="Learning stages">
+                {% for stage in ("Beginner", "Intermediate", "Advanced") %}
+                    <div class="roadmap-stage {% if current_level == stage %}roadmap-stage-current{% endif %}"
+                         {% if current_level == stage %}aria-current="step"{% endif %}>
+                        <span>0{{ loop.index }}</span>
+                        <strong>{{ stage }}</strong>
+                        <small>{% if current_level == stage %}Current level{% elif current_level == 'Not assessed' %}Assessment needed{% else %}Next stage{% endif %}</small>
+                    </div>
+                {% endfor %}
+            </div>
+            <ol class="roadmap-list">
+                {% for item in roadmap %}
+                    <li class="{% if item.focus %}roadmap-focus{% endif %}">
+                        <span class="roadmap-index">{{ "%02d"|format(loop.index) }}</span>
+                        <div>
+                            <a href="{{ url_for('recommendations', topic=item.topic) }}">{{ item.topic }}</a>
+                            <small>{{ item.next_step }}</small>
+                        </div>
+                        {% if item.score is not none %}<strong>{{ item.score }}%</strong>{% endif %}
+                    </li>
+                {% endfor %}
+            </ol>
+        </article>
+    </div>
+
+    <div class="dashboard-content-grid">
+        <article class="dashboard-panel assessment-history-panel">
+            <div class="panel-heading">
+                <div><span class="next-label">IMPROVEMENT OVER TIME</span><h2>Assessment history</h2></div>
+                <a class="panel-link" href="{{ url_for('assessment') }}">Retake →</a>
+            </div>
+            {% if history %}
+                <div class="history-list">
+                    {% for item in history|reverse %}
+                        <div class="history-row">
+                            <time>{{ item.created_at }}</time>
+                            <span>{{ item.level }}</span>
+                            <strong>{{ item.percentage }}%</strong>
+                        </div>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p class="panel-empty-copy">Completed assessments will be saved here for this browser profile.</p>
+            {% endif %}
+        </article>
+        <article class="dashboard-panel recommendations-panel">
+            <div class="panel-heading">
+                <div><span class="next-label">PERSONALIZED PRACTICE</span><h2>Recommended next</h2></div>
+            </div>
+            {% if weak_topics %}
+                <div class="recommendation-links">
+                    {% for topic in weak_topics[:3] %}
+                        <a href="{{ url_for('recommendations', topic=topic) }}"><span>Practice {{ topic }}</span><b aria-hidden="true">→</b></a>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p class="panel-empty-copy">{{ 'Take an assessment to get recommendations matched to your strengths and gaps.' if not assessment else 'Your latest topic results are all at or above 70%. Try a harder challenge.' }}</p>
+            {% endif %}
+            <a class="panel-link panel-link-bottom" href="{{ url_for('recommendations') }}">Browse all {{ challenge_count }} challenges →</a>
+        </article>
+    </div>
+
+    <div class="dashboard-content-grid">
+        <article class="dashboard-panel badges-panel">
+            <div class="panel-heading">
+                <div><span class="next-label">EARNED THROUGH REAL ACTIVITY</span><h2>Achievements</h2></div>
+                <span class="panel-caption">{{ latest_badges|length }}/{{ badges|length }} unlocked</span>
+            </div>
+            <div class="badge-grid">
+                {% for badge in badges %}
+                    <div class="achievement-badge {% if not badge.earned %}badge-locked{% endif %}">
+                        <span aria-hidden="true">{{ "✦" if badge.earned else "○" }}</span>
+                        <strong>{{ badge.name }}</strong>
+                        <small>{{ badge.detail }}</small>
+                    </div>
+                {% endfor %}
             </div>
         </article>
-        <article class="next-card">
-            <span class="next-label">NEXT UP</span>
-            <h2>Build your<br>coding momentum</h2>
-            <p>Choose a level and get a personalized set of practice questions.</p>
-            <a class="arrow-button" href="{{ url_for('recommendations') }}" aria-label="Open recommendations">→</a>
-        </article>
-    </div>
-
-    <div class="focus-row">
-        <article class="streak-card">
-            <div class="streak-ring"><span>3</span></div>
-            <div><span>TODAY'S STREAK</span><strong>Keep the rhythm</strong><small>3 days of focused practice</small></div>
-        </article>
-        <article class="goal-card">
-            <div><span>DAILY GOAL</span><strong>One challenge</strong></div>
-            <div class="goal-progress"><i></i></div>
-            <small>1 of 1 complete</small>
+        <article class="dashboard-panel leaderboard-panel">
+            <div class="panel-heading">
+                <div><span class="next-label">COMMUNITY XP</span><h2>Leaderboard</h2></div>
+                <span class="panel-caption">Top 10 profiles</span>
+            </div>
+            <ol class="leaderboard-list">
+                {% for entry in leaderboard %}
+                    <li class="{% if entry.username == username %}leaderboard-self{% endif %}">
+                        <span>{{ loop.index }}</span><strong>{{ entry.username }}</strong><b>{{ entry.xp }} XP</b>
+                    </li>
+                {% else %}
+                    <li class="panel-empty-copy">Complete a learning task to appear here.</li>
+                {% endfor %}
+            </ol>
         </article>
     </div>
 
     <div class="quick-actions">
-        <a href="{{ url_for('recommendations') }}"><span>01</span><div><strong>Browse challenges</strong><small>Explore all recommendations</small></div><b>→</b></a>
-        <a href="{{ url_for('logout') }}"><span>02</span><div><strong>Log out</strong><small>End this learning session</small></div><b>→</b></a>
+        <a href="{{ url_for('recommendations') }}"><span>01</span><div><strong>Practice challenges</strong><small>{{ challenge_count }} coding questions across topics</small></div><b>→</b></a>
+        <a href="{{ url_for('assessment') }}"><span>02</span><div><strong>Take adaptive assessment</strong><small>Re-measure your current skill level</small></div><b>→</b></a>
+        <a href="{{ url_for('logout') }}"><span>03</span><div><strong>End this session</strong><small>Clear this browser's profile session</small></div><b>→</b></a>
     </div>
 </section>
 {% endblock %}

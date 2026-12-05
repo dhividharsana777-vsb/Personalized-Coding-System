@@ -9,26 +9,33 @@
         </div>
         <a class="back-link" href="{{ url_for('dashboard') }}">← Dashboard</a>
     </div>
+    {% if selected_topic %}
+        <p class="recommendation-filter-note">Focused practice for <strong>{{ selected_topic }}</strong> · <a href="{{ url_for('recommendations', skill=selected_skill) }}">Clear topic filter</a></p>
+    {% endif %}
+    {% if fallback_level %}
+        <p class="recommendation-filter-note">Showing the available {{ fallback_level }} challenge for this topic.</p>
+    {% endif %}
 
     <form class="level-picker" method="post" aria-label="Choose skill level">
-        <label {% if request.form.get('skill') == 'Beginner' %}class="selected"{% endif %}>
-            <input type="radio" name="skill" value="Beginner" {% if request.form.get('skill', 'Beginner') == 'Beginner' %}checked{% endif %}>
+        <input type="hidden" name="topic" value="{{ selected_topic }}">
+        <label {% if selected_skill == 'Beginner' %}class="selected"{% endif %}>
+            <input type="radio" name="skill" value="Beginner" {% if selected_skill == 'Beginner' %}checked{% endif %}>
             <span>01</span><strong>Beginner</strong><small>Build the fundamentals</small>
         </label>
-        <label {% if request.form.get('skill') == 'Intermediate' %}class="selected"{% endif %}>
-            <input type="radio" name="skill" value="Intermediate" {% if request.form.get('skill') == 'Intermediate' %}checked{% endif %}>
+        <label {% if selected_skill == 'Intermediate' %}class="selected"{% endif %}>
+            <input type="radio" name="skill" value="Intermediate" {% if selected_skill == 'Intermediate' %}checked{% endif %}>
             <span>02</span><strong>Intermediate</strong><small>Strengthen problem solving</small>
         </label>
-        <label {% if request.form.get('skill') == 'Advanced' %}class="selected"{% endif %}>
-            <input type="radio" name="skill" value="Advanced" {% if request.form.get('skill') == 'Advanced' %}checked{% endif %}>
+        <label {% if selected_skill == 'Advanced' %}class="selected"{% endif %}>
+            <input type="radio" name="skill" value="Advanced" {% if selected_skill == 'Advanced' %}checked{% endif %}>
             <span>03</span><strong>Advanced</strong><small>Master complex logic</small>
         </label>
         <button class="button button-primary" type="submit">Show challenges <span aria-hidden="true">→</span></button>
         <div class="category-picker">
             <span>Question type</span>
-            <label><input type="radio" name="category" value="All" {% if request.form.get('category', 'All') == 'All' %}checked{% endif %}> All</label>
-            <label><input type="radio" name="category" value="Exam" {% if request.form.get('category') == 'Exam' %}checked{% endif %}> Exam</label>
-            <label><input type="radio" name="category" value="Real World" {% if request.form.get('category') == 'Real World' %}checked{% endif %}> Real world</label>
+            <label><input type="radio" name="category" value="All" {% if selected_category == 'All' %}checked{% endif %}> All</label>
+            <label><input type="radio" name="category" value="Exam" {% if selected_category == 'Exam' %}checked{% endif %}> Exam</label>
+            <label><input type="radio" name="category" value="Real World" {% if selected_category == 'Real World' %}checked{% endif %}> Real world</label>
         </div>
     </form>
 
@@ -40,6 +47,7 @@
                         <span>{{ question.category }} · {{ question.topic }}</span>
                         <span class="difficulty difficulty-{{ question.difficulty|lower }}">{{ question.difficulty }}</span>
                     </div>
+                    {% if question.id in completed_ids %}<span class="challenge-completed-label">Completed · +25 XP</span>{% endif %}
                     <h2>{{ question.title }}</h2>
                     <p>{{ question.description }}</p>
                     <a class="challenge-action" href="{{ url_for('challenge', question_id=question.id) }}">Open challenge <span>→</span></a>

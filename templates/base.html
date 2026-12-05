@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#090d18">
+    <meta name="description" content="Build coding confidence with adaptive assessments, focused practice, and a learning path shaped by your progress.">
     <title>{% block title %}CodePath{% endblock %}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -11,6 +12,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
     <div class="background-grid" aria-hidden="true"></div>
     <div class="ambient-orb ambient-orb-one" aria-hidden="true"></div>
     <div class="ambient-orb ambient-orb-two" aria-hidden="true"></div>
@@ -19,20 +21,74 @@
             <span class="brand-mark">&lt;/&gt;</span>
             <span>Code<span>Path</span></span>
         </a>
-        <nav class="nav-actions" aria-label="Main navigation">
+        <button class="mobile-nav-toggle" type="button" aria-expanded="false"
+                aria-controls="primary-navigation" aria-label="Open navigation">
+            <span></span><span></span><span></span>
+        </button>
+        <nav class="nav-actions" id="primary-navigation" aria-label="Main navigation">
+            <a class="nav-link {% if request.endpoint == 'dashboard' %}nav-link-active{% endif %}" href="{{ url_for('dashboard') }}">Dashboard</a>
+            <a class="nav-link {% if request.endpoint == 'recommendations' or request.endpoint == 'challenge' %}nav-link-active{% endif %}" href="{{ url_for('recommendations') }}">Practice</a>
+            <a class="nav-link {% if request.endpoint == 'assessment' %}nav-link-active{% endif %}" href="{{ url_for('assessment') }}">Assessment</a>
             {% if session.get("username") %}
-                <a class="nav-link" href="{{ url_for('dashboard') }}">Dashboard</a>
-                <a class="nav-link" href="{{ url_for('recommendations') }}">Practice</a>
                 <a class="avatar" href="{{ url_for('dashboard') }}" aria-label="Open profile">{{ session.username[0]|upper }}</a>
             {% else %}
-                <a class="nav-link" href="{{ url_for('home') }}#features">Features</a>
-                <a class="button button-small button-ghost" href="{{ url_for('register') }}">Get started</a>
+                <a class="button button-small button-ghost" href="{{ url_for('register') }}">Create profile</a>
             {% endif %}
         </nav>
     </header>
 
-    <main>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            <div class="flash-stack" role="status">
+                {% for category, message in messages %}
+                    <p class="flash-message flash-{{ category }}">{{ message }}</p>
+                {% endfor %}
+            </div>
+        {% endif %}
+    {% endwith %}
+
+    <main id="main-content">
         {% block content %}{% endblock %}
     </main>
+    <footer class="site-footer">
+        <div class="site-footer-inner">
+            <a class="brand footer-brand" href="{{ url_for('home') }}" aria-label="CodePath home">
+                <span class="brand-mark">&lt;/&gt;</span>
+                <span>Code<span>Path</span></span>
+            </a>
+            <p>Learn with intention. Build confidence one concept at a time.</p>
+            <nav aria-label="Footer navigation">
+                <a href="{{ url_for('assessment') }}">Assessment</a>
+                <a href="{{ url_for('recommendations') }}">Practice</a>
+                <a href="{{ url_for('dashboard') }}">Dashboard</a>
+            </nav>
+        </div>
+    </footer>
+    <script>
+        (() => {
+            const toggle = document.querySelector(".mobile-nav-toggle");
+            const navigation = document.querySelector("#primary-navigation");
+            if (!toggle || !navigation) return;
+
+            function closeNavigation() {
+                toggle.setAttribute("aria-expanded", "false");
+                toggle.setAttribute("aria-label", "Open navigation");
+                navigation.classList.remove("nav-open");
+            }
+
+            toggle.addEventListener("click", () => {
+                const isOpen = toggle.getAttribute("aria-expanded") === "true";
+                toggle.setAttribute("aria-expanded", String(!isOpen));
+                toggle.setAttribute("aria-label", isOpen ? "Open navigation" : "Close navigation");
+                navigation.classList.toggle("nav-open", !isOpen);
+            });
+            navigation.addEventListener("click", (event) => {
+                if (event.target.closest("a")) closeNavigation();
+            });
+            document.addEventListener("keydown", (event) => {
+                if (event.key === "Escape") closeNavigation();
+            });
+        })();
+    </script>
 </body>
 </html>

@@ -22,6 +22,17 @@
                 <span>WHAT YOU SHOULD BUILD</span>
                 <p>Write a program that produces the correct output for the given inputs or dataset.</p>
             </div>
+            <form method="post" action="{{ url_for('complete_challenge', question_id=question.id) }}" class="challenge-complete-form">
+                {% if completed %}
+                    <p class="daily-task-complete">Challenge recorded as complete · +25 XP</p>
+                {% else %}
+                    <label class="self-report-check">
+                        <input type="checkbox" name="attempted" value="yes" required>
+                        I completed this challenge in my own editor.
+                    </label>
+                    <button class="button button-primary" type="submit">Record completion · +25 XP</button>
+                {% endif %}
+            </form>
         </article>
 
         <article class="solution-panel">
@@ -59,6 +70,41 @@
             {% endfor %}
         </article>
     </div>
+
+    <section class="ai-assistant-panel" id="coding-assistant"
+             data-assistant-url="{{ url_for('coding_assistant') }}"
+             data-challenge-id="{{ question.id }}">
+        <div class="panel-heading">
+            <div><span class="next-label">OPTIONAL, PROVIDER-POWERED HELP</span><h2>AI coding assistant</h2></div>
+            <span class="assistant-status {% if assistant_ready %}assistant-enabled{% endif %}">
+                {{ "Configured" if assistant_ready else "Not configured" }}
+            </span>
+        </div>
+        {% if assistant_ready %}
+            <p class="assistant-description">Get hints, code explanations, optimization ideas, or a step-by-step walkthrough in Python, Java, or C.</p>
+            <label for="assistant-language">Language</label>
+            <select id="assistant-language">
+                <option>Python</option><option>Java</option><option>C</option>
+            </select>
+            <label for="assistant-code">Your code</label>
+            <textarea id="assistant-code" rows="8" maxlength="8000" spellcheck="false" placeholder="Paste the code you want help with. Do not include passwords, API keys, or other secrets."></textarea>
+            <label for="assistant-error">Error message (optional)</label>
+            <input id="assistant-error" maxlength="2000" placeholder="Paste a compiler or runtime error">
+            <label class="assistant-consent">
+                <input type="checkbox" id="assistant-consent">
+                I agree to send this code and task to the configured AI provider. I have removed private data and secrets.
+            </label>
+            <div class="assistant-actions">
+                <button class="button button-ghost" type="button" data-assistant-mode="hint">Give me a hint</button>
+                <button class="button button-ghost" type="button" data-assistant-mode="explain">Explain this code/error</button>
+                <button class="button button-ghost" type="button" data-assistant-mode="optimize">Suggest an optimization</button>
+                <button class="button button-ghost" type="button" data-assistant-mode="steps">Explain step by step</button>
+            </div>
+            <div class="assistant-response" id="assistant-response" role="status" hidden></div>
+        {% else %}
+            <p class="assistant-description">This feature calls a configured AI model; it does not return simulated answers. Configure <code>OPENAI_API_KEY</code> and optionally <code>OPENAI_MODEL</code> on the server to enable it.</p>
+        {% endif %}
+    </section>
 </section>
 
 <script>
@@ -82,10 +128,48 @@
     document.querySelectorAll(".copy-button").forEach((button) => {
         button.addEventListener("click", async () => {
             const panel = button.closest(".code-panel");
-            await navigator.clipboard.writeText(panel.querySelector("code").textContent);
-            button.textContent = "Copied";
-            setTimeout(() => button.textContent = "Copy code", 1400);
+            try {
+                await navigator.clipboard.writeText(panel.querySelector("code").textContent);
+                button.textContent = "Copied";
+                setTimeout(() => button.textContent = "Copy code", 1400);
+            } catch {
+                button.textContent = "Copy unavailable";
+                setTimeout(() => button.textContent = "Copy code", 1800);
+            }
         });
     });
+
+    const assistant = document.querySelector("#coding-assistant");
+    const assistantResponse = document.querySelector("#assistant-response");
+    if (assistant && assistantResponse) {
+        assistant.querySelectorAll("[data-assistant-mode]").forEach((button) => {
+            button.addEventListener("click", async () => {
+                assistantResponse.hidden = false;
+                assistantResponse.textContent = "Asking the configured AI provider…";
+                button.disabled = true;
+                try {
+                    const response = await fetch(assistant.dataset.assistantUrl, {
+                        method: "POST",
+                        headers: {"Content-Type": "application/json"},
+                        body: JSON.stringify({
+                            challenge_id: Number(assistant.dataset.challengeId),
+                            language: document.querySelector("#assistant-language").value,
+                            code: document.querySelector("#assistant-code").value,
+                            error: document.querySelector("#assistant-error").value,
+                            consent: document.querySelector("#assistant-consent").checked,
+                            mode: button.dataset.assistantMode
+                        })
+                    });
+                    const result = await response.json();
+                    if (!response.ok) throw new Error(result.error || "The assistant request failed.");
+                    assistantResponse.textContent = result.reply;
+                } catch (error) {
+                    assistantResponse.textContent = error.message || "The assistant request failed.";
+                } finally {
+                    button.disabled = false;
+                }
+            });
+        });
+    }
 </script>
 {% endblock %}

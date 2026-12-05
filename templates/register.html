@@ -9,6 +9,7 @@
             <h1>Create your profile</h1>
             <p>Set up your learning space in less than a minute.</p>
         </div>
+        {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
         <form class="auth-form" method="post">
             <label for="username">Username</label>
             <input id="username" name="username" placeholder="e.g. alexcoder" autocomplete="username" required>

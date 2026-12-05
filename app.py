@@ -1,7 +1,374 @@
-from flask import Flask, render_template, request, redirect, url_for, session
+import json
+import os
+import re
+import tempfile
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+from flask import Flask, jsonify, render_template, request, redirect, url_for, session, flash
+
+from database import database_connection, execute, initialize_database
+from learning_engine import (
+    DAILY_TASKS,
+    DIFFICULTIES,
+    DIFFICULTY_POINTS,
+    ASSESSMENT_QUESTION_COUNT,
+    QUESTION_BANK,
+    TOPICS,
+    evaluate_code,
+    next_topic,
+    question_for,
+    recommendations as analyze_recommendations,
+    skill_level,
+    topic_scores,
+)
 
 app = Flask(__name__)
-app.secret_key = "coding_recommendation_secret"
+app.secret_key = os.environ.get("SECRET_KEY", "coding_recommendation_secret")
+app.config["DATABASE_URL"] = os.environ.get("DATABASE_URL", "").strip()
+default_database_path = (
+    os.path.join(tempfile.gettempdir(), "personalized-coding-system.db")
+    if os.environ.get("VERCEL")
+    else os.path.join(app.instance_path, "learning.db")
+)
+app.config["DATABASE_PATH"] = os.environ.get("DATABASE_PATH", default_database_path)
+app.config["ASSESSMENT_SECONDS"] = 45
+app.config["ASSESSMENT_QUESTION_COUNT"] = ASSESSMENT_QUESTION_COUNT
+
+with app.app_context():
+    initialize_database()
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
+
+
+def timestamp():
+    return utc_now().isoformat(timespec="seconds")
+
+
+def today():
+    return utc_now().date().isoformat()
+
+
+def ensure_student():
+    student_id = session.get("student_id")
+    if student_id:
+        with database_connection() as connection:
+            student = execute(
+                connection, "SELECT id FROM students WHERE id = ?", (student_id,)
+            ).fetchone()
+        if student:
+            return student_id
+
+    student_id = str(uuid.uuid4())
+    with database_connection() as connection:
+        execute(
+            connection,
+            """INSERT INTO students (id, username, email, created_at)
+               VALUES (?, ?, ?, ?)""",
+            (
+                student_id,
+                session.get("username", "Learner"),
+                session.get("email"),
+                timestamp(),
+            ),
+        )
+    session["student_id"] = student_id
+    return student_id
+
+
+def record_activity(connection, student_id, xp):
+    row = execute(
+        connection,
+        "SELECT streak, last_active_date FROM students WHERE id = ?",
+        (student_id,),
+    ).fetchone()
+    current_day = today()
+    previous_day = (utc_now().date() - timedelta(days=1)).isoformat()
+    if row["last_active_date"] == current_day:
+        streak = row["streak"]
+    elif row["last_active_date"] == previous_day:
+        streak = row["streak"] + 1
+    else:
+        streak = 1
+    execute(
+        connection,
+        """UPDATE students SET xp = xp + ?, streak = ?, last_active_date = ?
+           WHERE id = ?""",
+        (xp, streak, current_day, student_id),
+    )
+    return streak
+
+
+def get_student(student_id):
+    with database_connection() as connection:
+        return execute(
+            connection, "SELECT * FROM students WHERE id = ?", (student_id,)
+        ).fetchone()
+
+
+def get_latest_assessment(student_id):
+    with database_connection() as connection:
+        row = execute(
+            connection,
+            """SELECT * FROM assessments WHERE student_id = ?
+               ORDER BY created_at DESC LIMIT 1""",
+            (student_id,),
+        ).fetchone()
+    if not row:
+        return None
+    assessment = dict(row)
+    assessment["topic_scores"] = json.loads(assessment.pop("topic_scores_json"))
+    return assessment
+
+
+def find_code_challenge(question_id):
+    return next(
+        (item for item in coding_questions if item["id"] == question_id),
+        None,
+    )
+
+
+def build_dashboard(student_id):
+    week_start = utc_now().date() - timedelta(days=6)
+    with database_connection() as connection:
+        student = execute(
+            connection, "SELECT * FROM students WHERE id = ?", (student_id,)
+        ).fetchone()
+        assessment_rows = execute(
+            connection,
+            """SELECT * FROM assessments WHERE student_id = ?
+               ORDER BY created_at DESC LIMIT 10""",
+            (student_id,),
+        ).fetchall()
+        assessment_totals = execute(
+            connection,
+            """SELECT COUNT(*) AS assessment_count, AVG(percentage) AS overall_score
+               FROM assessments WHERE student_id = ?""",
+            (student_id,),
+        ).fetchone()
+        completed_rows = execute(
+            connection,
+            "SELECT question_id FROM challenge_completions WHERE student_id = ?",
+            (student_id,),
+        ).fetchall()
+        task = execute(
+            connection,
+            "SELECT * FROM daily_tasks WHERE student_id = ? AND task_date = ?",
+            (student_id, today()),
+        ).fetchone()
+
+        latest_scores = (
+            json.loads(assessment_rows[0]["topic_scores_json"])
+            if assessment_rows else {}
+        )
+        weak_topics, _ = analyze_recommendations(latest_scores)
+        task_topic = weak_topics[0] if weak_topics else "Loops"
+        if not task:
+            execute(
+                connection,
+                """INSERT INTO daily_tasks
+                   (id, student_id, task_date, topic, title)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(student_id, task_date) DO NOTHING""",
+                (
+                    str(uuid.uuid4()),
+                    student_id,
+                    today(),
+                    task_topic,
+                    DAILY_TASKS[task_topic][0],
+                ),
+            )
+            task = execute(
+                connection,
+                "SELECT * FROM daily_tasks WHERE student_id = ? AND task_date = ?",
+                (student_id, today()),
+            ).fetchone()
+
+        leaderboard = execute(
+            connection,
+            """SELECT username, xp FROM students
+               ORDER BY xp DESC, username ASC LIMIT 10""",
+        ).fetchall()
+        activity_by_date = {}
+        activity_sources = (
+            ("assessments", "created_at"),
+            ("challenge_completions", "completed_at"),
+            ("daily_tasks", "completed_at"),
+        )
+        for table, timestamp_column in activity_sources:
+            activity_rows = execute(
+                connection,
+                """SELECT substr({0}, 1, 10) AS activity_date,
+                          COUNT(*) AS activity_count
+                   FROM {1}
+                   WHERE student_id = ? AND {0} >= ?
+                   GROUP BY substr({0}, 1, 10)""".format(
+                    timestamp_column, table
+                ),
+                (student_id, week_start.isoformat()),
+            ).fetchall()
+            for activity_row in activity_rows:
+                date_key = activity_row["activity_date"]
+                activity_by_date[date_key] = (
+                    activity_by_date.get(date_key, 0)
+                    + activity_row["activity_count"]
+                )
+
+    history = [dict(row) for row in reversed(assessment_rows)]
+    for item in history:
+        item["created_at"] = item["created_at"][:10]
+    latest = dict(assessment_rows[0]) if assessment_rows else None
+    topic_performance = {
+        topic: latest_scores.get(topic) for topic in TOPICS
+    }
+    weak_topics, strong_topics = analyze_recommendations(topic_performance)
+    completion_ids = {row["question_id"] for row in completed_rows}
+    completion_count = len(completion_ids)
+    assessment_count = assessment_totals["assessment_count"]
+    badges = [
+        {"name": "First assessment", "detail": "Complete an adaptive assessment.", "earned": assessment_count >= 1},
+        {"name": "Topic explorer", "detail": "Get assessed across all six core topics.", "earned": all(topic_performance.get(topic) is not None for topic in TOPICS)},
+        {"name": "Challenge builder", "detail": "Complete five practice challenges.", "earned": completion_count >= 5},
+        {"name": "Three-day streak", "detail": "Practice on three consecutive days.", "earned": student["streak"] >= 3},
+        {"name": "XP collector", "detail": "Earn 250 experience points.", "earned": student["xp"] >= 250},
+    ]
+
+    graph_history = history[-7:]
+    graph_points = []
+    for index, item in enumerate(graph_history):
+        x = round(24 + index * (352 / max(len(graph_history) - 1, 1)))
+        y = round(104 - item["percentage"] * 0.88)
+        graph_points.append({"x": x, "y": y, "score": item["percentage"]})
+
+    weekly_activity = []
+    for day_offset in range(7):
+        activity_date = week_start + timedelta(days=day_offset)
+        date_key = activity_date.isoformat()
+        weekly_activity.append({
+            "date": date_key,
+            "label": activity_date.strftime("%a"),
+            "count": activity_by_date.get(date_key, 0),
+        })
+    weekly_max = max((item["count"] for item in weekly_activity), default=0)
+    for item in weekly_activity:
+        item["bar_height"] = (
+            max(8, round(item["count"] / weekly_max * 100))
+            if weekly_max else 0
+        )
+
+    roadmap = []
+    ordered_topics = sorted(
+        TOPICS,
+        key=lambda topic: (
+            topic_performance[topic] is None,
+            topic_performance[topic] if topic_performance[topic] is not None else 101,
+        ),
+    )
+    for topic in ordered_topics:
+        score = topic_performance[topic]
+        if score is None:
+            next_step = "Take an assessment to measure this topic."
+        elif score < 70:
+            next_step = "Revisit the fundamentals, then solve a focused challenge."
+        else:
+            next_step = "Keep your momentum with a harder practice challenge."
+        roadmap.append({
+            "topic": topic,
+            "score": score,
+            "next_step": next_step,
+            "focus": score is not None and score < 70,
+        })
+
+    current_level = latest["level"] if latest else "Not assessed"
+    latest_result = None
+    if latest:
+        latest_result = {
+            "percentage": latest["percentage"],
+            "score": latest["score_points"],
+            "total": latest["max_points"],
+            "level": latest["level"],
+            "topic_scores": latest_scores,
+        }
+    return {
+        "username": student["username"],
+        "assessment": latest_result,
+        "current_level": current_level,
+        "overall_score": (
+            round(assessment_totals["overall_score"])
+            if assessment_totals["overall_score"] is not None else None
+        ),
+        "assessment_count": assessment_count,
+        "history": history,
+        "graph_points": graph_points,
+        "weekly_activity": weekly_activity,
+        "weekly_activity_total": sum(item["count"] for item in weekly_activity),
+        "graph_line": " ".join(
+            "{} {}".format(point["x"], point["y"]) for point in graph_points
+        ),
+        "topic_performance": topic_performance,
+        "weak_topics": weak_topics,
+        "strong_topics": strong_topics,
+        "roadmap": roadmap,
+        "daily_task": dict(task),
+        "completion_count": completion_count,
+        "completed_ids": completion_ids,
+        "xp": student["xp"],
+        "streak": student["streak"],
+        "badges": badges,
+        "leaderboard": leaderboard,
+    }
+
+
+def topic_matches(question, topic):
+    aliases = {
+        "Loops": ("loop", "iteration"),
+        "Arrays": ("array", "list", "search", "sorting", "hash", "sliding window"),
+        "Functions": ("function", "recursion"),
+        "Conditions": ("condition", "conditional", "logic"),
+        "OOP": ("oop", "object", "class"),
+        "Problem Solving": ("problem", "algorithm", "complexity"),
+    }
+    question_topic = question["topic"].lower()
+    return any(
+        re.search(rf"\b{re.escape(alias)}\b", question_topic)
+        for alias in aliases.get(topic, (topic.lower(),))
+    )
+
+
+def public_question(question, index):
+    public = {
+        key: question[key]
+        for key in ("id", "topic", "difficulty", "kind", "prompt")
+    }
+    if question["kind"] == "mcq":
+        public["options"] = question["options"]
+    else:
+        public["language"] = question["language"]
+        public["starter"] = question["starter"]
+    public["index"] = index
+    public["total"] = app.config["ASSESSMENT_QUESTION_COUNT"]
+    public["seconds"] = app.config["ASSESSMENT_SECONDS"]
+    return public
+
+
+def get_active_question(attempt):
+    question = find_assessment_question(attempt["question_id"])
+    if not question:
+        raise LookupError("The active assessment question is no longer available.")
+    return question
+
+
+def find_assessment_question(question_id):
+    return next(
+        (question for question in QUESTION_BANK if question["id"] == question_id),
+        None,
+    )
 
 
 LANGUAGE_GUIDES = {
@@ -397,6 +764,111 @@ coding_questions = [
 ]
 
 
+coding_questions.append({
+    "id": 24,
+    "title": "Model a Rectangle",
+    "difficulty": "Medium",
+    "topic": "OOP",
+    "category": "Real World",
+    "description": "Represent a rectangle with width and height, then calculate its area.",
+    "solutions": {
+        "Python": (
+            "class Rectangle:\n"
+            "    def __init__(self, width, height):\n"
+            "        self.width = width\n"
+            "        self.height = height\n\n"
+            "    def area(self):\n"
+            "        return self.width * self.height\n\n"
+            "shape = Rectangle(4, 3)\nprint(shape.area())"
+        ),
+        "C": (
+            "#include <stdio.h>\n"
+            "typedef struct { double width, height; } Rectangle;\n"
+            "double area(Rectangle shape) { return shape.width * shape.height; }\n"
+            "int main() { Rectangle shape = {4, 3}; printf(\"%.0f\", area(shape)); return 0; }"
+        ),
+        "C++": (
+            "#include <iostream>\n"
+            "struct Rectangle {\n"
+            "    double width, height;\n"
+            "    double area() const { return width * height; }\n"
+            "};\n"
+            "int main() { Rectangle shape{4, 3}; std::cout << shape.area(); }"
+        ),
+        "Java": (
+            "class Rectangle {\n"
+            "    double width, height;\n"
+            "    Rectangle(double width, double height) { this.width = width; this.height = height; }\n"
+            "    double area() { return width * height; }\n"
+            "}\n"
+            "class Main { public static void main(String[] args) {\n"
+            "    System.out.println(new Rectangle(4, 3).area());\n"
+            "} }"
+        ),
+        "JavaScript": (
+            "class Rectangle {\n"
+            "    constructor(width, height) { this.width = width; this.height = height; }\n"
+            "    area() { return this.width * this.height; }\n"
+            "}\n"
+            "console.log(new Rectangle(4, 3).area());"
+        ),
+    },
+})
+
+coding_questions.append({
+    "id": 25,
+    "title": "Find a Pair That Reaches the Target",
+    "difficulty": "Medium",
+    "topic": "Problem Solving",
+    "category": "Exam",
+    "description": "Given a list and a target, find two distinct values whose sum equals the target.",
+    "solutions": {
+        "Python": (
+            "values = [2, 7, 11, 15]\ntarget = 9\n"
+            "seen = set()\n"
+            "for value in values:\n"
+            "    complement = target - value\n"
+            "    if complement in seen:\n"
+            "        print(complement, value)\n"
+            "        break\n"
+            "    seen.add(value)"
+        ),
+        "C": (
+            "#include <stdio.h>\n"
+            "int main() { int values[] = {2,7,11,15}, target = 9; "
+            "for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) "
+            "if (values[i] + values[j] == target) { printf(\"%d %d\", values[i], values[j]); return 0; } "
+            "return 0; }"
+        ),
+        "C++": (
+            "#include <iostream>\n#include <unordered_map>\n"
+            "int main() { int values[] = {2,7,11,15}, target = 9; "
+            "std::unordered_map<int,int> seen; "
+            "for (int value : values) { int other = target - value; "
+            "if (seen.count(other)) { std::cout << other << ' ' << value; break; } "
+            "seen[value] = 1; } }"
+        ),
+        "Java": (
+            "import java.util.*;\n"
+            "class Main { public static void main(String[] args) { "
+            "int[] values = {2,7,11,15}; int target = 9; Set<Integer> seen = new HashSet<>(); "
+            "for (int value : values) { int other = target - value; "
+            "if (seen.contains(other)) { System.out.println(other + \" \" + value); break; } "
+            "seen.add(value); } } }"
+        ),
+        "JavaScript": (
+            "const values = [2, 7, 11, 15], target = 9;\n"
+            "const seen = new Set();\n"
+            "for (const value of values) {\n"
+            "  const other = target - value;\n"
+            "  if (seen.has(other)) { console.log(other, value); break; }\n"
+            "  seen.add(value);\n"
+            "}"
+        ),
+    },
+})
+
+
 ASSESSMENT_QUESTIONS = [
     {
         "id": 1,
@@ -448,15 +920,34 @@ def home():
     return render_template(
         "index.html",
         challenge_count=len(coding_questions),
-        language_count=len(LANGUAGE_GUIDES)
+        language_count=len(LANGUAGE_GUIDES),
+        level_count=len(DIFFICULTIES),
     )
 
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
-        session["username"] = request.form["username"]
-        session["email"] = request.form["email"]
+        username = request.form.get("username", "").strip()
+        email = request.form.get("email", "").strip().lower()
+        if not 2 <= len(username) <= 32:
+            return render_template(
+                "register.html", error="Username must be between 2 and 32 characters."
+            ), 400
+        if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            return render_template(
+                "register.html", error="Enter a valid email address."
+            ), 400
+
+        student_id = ensure_student()
+        with database_connection() as connection:
+            execute(
+                connection,
+                "UPDATE students SET username = ?, email = ? WHERE id = ?",
+                (username, email, student_id),
+            )
+        session["username"] = username
+        session["email"] = email
 
         return redirect(url_for("dashboard"))
 
@@ -465,21 +956,23 @@ def register():
 
 @app.route("/dashboard")
 def dashboard():
-    if "username" not in session:
-        return redirect(url_for("register"))
-
-    return render_template(
-        "dashboard.html",
-        username=session["username"],
-        assessment=session.get("assessment"),
-        challenge_count=len(coding_questions)
-    )
+    student_id = ensure_student()
+    context = build_dashboard(student_id)
+    context["challenge_count"] = len(coding_questions)
+    context["challenge_total"] = len(coding_questions)
+    context["latest_badges"] = [badge for badge in context["badges"] if badge["earned"]]
+    return render_template("dashboard.html", **context)
 
 
 @app.route("/recommendations", methods=["GET", "POST"])
 def recommendations():
     valid_skills = {"Beginner": "Easy", "Intermediate": "Medium", "Advanced": "Hard"}
-    skill = request.values.get("skill", "Beginner")
+    student_id = ensure_student()
+    student = get_student(student_id)
+    default_skill = {
+        "Easy": "Beginner", "Medium": "Intermediate", "Hard": "Advanced"
+    }.get(student["current_level"], "Beginner")
+    skill = request.values.get("skill", default_skill)
     if skill not in valid_skills:
         skill = "Beginner"
 
@@ -488,34 +981,111 @@ def recommendations():
     if category not in valid_categories:
         category = "All"
 
+    selected_topic = request.values.get("topic", "").strip()
+    if selected_topic not in TOPICS:
+        selected_topic = ""
     recommended = [
         question for question in coding_questions
         if question["difficulty"] == valid_skills[skill]
         and (category == "All" or question["category"] == category)
+        and (not selected_topic or topic_matches(question, selected_topic))
     ]
+    fallback_level = None
+    if selected_topic and not recommended:
+        available = [
+            question for question in coding_questions
+            if topic_matches(question, selected_topic)
+            and (category == "All" or question["category"] == category)
+        ]
+        if available:
+            requested_difficulty = valid_skills[skill]
+            actual_difficulty = min(
+                {question["difficulty"] for question in available},
+                key=lambda difficulty: abs(
+                    DIFFICULTIES.index(difficulty)
+                    - DIFFICULTIES.index(requested_difficulty)
+                ),
+            )
+            recommended = [
+                question for question in available
+                if question["difficulty"] == actual_difficulty
+            ]
+            skill = {
+                "Easy": "Beginner", "Medium": "Intermediate", "Hard": "Advanced"
+            }[actual_difficulty]
+            fallback_level = skill
 
     return render_template(
         "recommendations.html",
         questions=recommended,
         selected_skill=skill,
-        selected_category=category
+        selected_category=category,
+        selected_topic=selected_topic,
+        fallback_level=fallback_level,
+        completed_ids={
+            row["question_id"]
+            for row in _student_completions(student_id)
+        },
     )
+
+
+def _student_completions(student_id):
+    with database_connection() as connection:
+        return execute(
+            connection,
+            "SELECT question_id FROM challenge_completions WHERE student_id = ?",
+            (student_id,),
+        ).fetchall()
 
 
 @app.route("/challenge/<int:question_id>")
 def challenge(question_id):
-    if question_id < 0 or question_id >= len(coding_questions):
+    question = find_code_challenge(question_id)
+    if not question:
         return redirect(url_for("recommendations"))
 
+    student_id = ensure_student()
+    completed = question_id in {
+        row["question_id"] for row in _student_completions(student_id)
+    }
     return render_template(
         "challenge.html",
-        question=coding_questions[question_id],
-        language_guides=LANGUAGE_GUIDES
+        question=question,
+        language_guides=LANGUAGE_GUIDES,
+        completed=completed,
+        assistant_ready=bool(os.environ.get("OPENAI_API_KEY")),
     )
+
+
+@app.route("/challenge/<int:question_id>/complete", methods=["POST"])
+def complete_challenge(question_id):
+    if not find_code_challenge(question_id):
+        return jsonify({"error": "Challenge not found."}), 404
+    if request.form.get("attempted") != "yes":
+        flash("Confirm that you completed the challenge before recording it.", "error")
+        return redirect(url_for("challenge", question_id=question_id))
+    student_id = ensure_student()
+    with database_connection() as connection:
+        cursor = execute(
+            connection,
+            """INSERT INTO challenge_completions (id, student_id, question_id, completed_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(student_id, question_id) DO NOTHING""",
+            (str(uuid.uuid4()), student_id, question_id, timestamp()),
+        )
+        awarded = cursor.rowcount == 1
+        if awarded:
+            record_activity(connection, student_id, 25)
+    if awarded:
+        flash("Challenge completed — 25 XP added to your progress.", "success")
+    else:
+        flash("This challenge is already in your completed list.", "info")
+    return redirect(url_for("challenge", question_id=question_id))
 
 
 @app.route("/assessment", methods=["GET", "POST"])
 def assessment():
+    ensure_student()
     result = None
     if request.method == "POST":
         score = sum(
@@ -551,12 +1121,467 @@ def assessment():
             "character": character
         }
         session["assessment"] = result
+        topic_counts = {
+            "Loops": {"correct": 0, "total": 0},
+            "Arrays": {"correct": 0, "total": 0},
+            "Functions": {"correct": 0, "total": 0},
+            "Conditions": {"correct": 0, "total": 0},
+            "OOP": {"correct": 0, "total": 0},
+        }
+        legacy_topics = ("Loops", "Arrays", "Conditions", "Arrays", "Functions", "Functions")
+        for question, topic in zip(ASSESSMENT_QUESTIONS, legacy_topics):
+            topic_counts[topic]["total"] += 1
+            topic_counts[topic]["correct"] += int(
+                request.form.get(str(question["id"])) == question["answer"]
+            )
+        legacy_scores = topic_scores(topic_counts)
+        student_id = ensure_student()
+        with database_connection() as connection:
+            execute(
+                connection,
+                """INSERT INTO assessments
+                   (id, student_id, score_points, max_points, percentage, level,
+                    topic_scores_json, question_count, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    str(uuid.uuid4()), student_id, score, total,
+                    result["percentage"], level, json.dumps(legacy_scores), total,
+                    timestamp(),
+                ),
+            )
+            execute(
+                connection,
+                "UPDATE students SET current_level = ? WHERE id = ?",
+                ({"Beginner": "Easy", "Intermediate": "Medium", "Advanced": "Hard"}[level], student_id),
+            )
+            record_activity(connection, student_id, 10)
 
     return render_template(
         "assessment.html",
         questions=ASSESSMENT_QUESTIONS,
-        result=result
+        result=result,
+        adaptive_seconds=app.config["ASSESSMENT_SECONDS"],
     )
+
+
+@app.route("/api/assessment/start", methods=["POST"])
+def start_assessment():
+    student_id = ensure_student()
+    difficulty = "Easy"
+    attempt_id = str(uuid.uuid4())
+    question = question_for(TOPICS[0], difficulty, set())
+    started_at = time.time()
+    with database_connection() as connection:
+        execute(
+            connection,
+            """INSERT INTO assessment_attempts
+               (id, student_id, status, question_index, difficulty, question_id,
+                question_started_at, score_points, max_points, answers_json,
+                topic_stats_json, created_at)
+               VALUES (?, ?, 'active', 0, ?, ?, ?, 0, 0, ?, ?, ?)""",
+            (
+                attempt_id,
+                student_id,
+                difficulty,
+                question["id"],
+                started_at,
+                "[]",
+                json.dumps({topic: {"correct": 0, "total": 0} for topic in TOPICS}),
+                timestamp(),
+            ),
+        )
+    return jsonify({
+        "attempt_id": attempt_id,
+        "question": public_question(question, 0),
+    }), 201
+
+
+@app.route("/api/assessment/draft", methods=["POST"])
+def save_assessment_draft():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Send the draft as JSON."}), 400
+    attempt_id = payload.get("attempt_id")
+    question_id = payload.get("question_id")
+    answer = payload.get("answer", "")
+    if not isinstance(attempt_id, str) or not isinstance(question_id, str):
+        return jsonify({"error": "The assessment attempt or question is invalid."}), 400
+    if not isinstance(answer, str) or len(answer) > 8000:
+        return jsonify({"error": "Answers must be text no longer than 8,000 characters."}), 400
+
+    student_id = ensure_student()
+    with database_connection() as connection:
+        attempt = execute(
+            connection,
+            "SELECT * FROM assessment_attempts WHERE id = ? AND student_id = ?",
+            (attempt_id, student_id),
+        ).fetchone()
+        if not attempt or attempt["status"] != "active":
+            return jsonify({"error": "This assessment is not active. Start a new one."}), 409
+        try:
+            question = get_active_question(attempt)
+        except LookupError as error:
+            return jsonify({"error": str(error)}), 409
+        if question_id != question["id"]:
+            return jsonify({"error": "That question is no longer active."}), 409
+        execute(
+            connection,
+            """INSERT INTO assessment_answer_drafts
+               (attempt_id, question_index, question_id, answer_text, updated_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(attempt_id, question_index) DO UPDATE SET
+                   question_id = excluded.question_id,
+                   answer_text = excluded.answer_text,
+                   updated_at = excluded.updated_at""",
+            (
+                attempt_id,
+                attempt["question_index"],
+                question_id,
+                answer,
+                timestamp(),
+            ),
+        )
+    return jsonify({"saved": True})
+
+
+@app.route("/api/assessment/answer", methods=["POST"])
+def submit_assessment_answer():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Send the answer as JSON."}), 400
+    attempt_id = payload.get("attempt_id")
+    question_id = payload.get("question_id")
+    answer = payload.get("answer", "")
+    if not isinstance(attempt_id, str) or not isinstance(question_id, str):
+        return jsonify({"error": "The assessment attempt or question is invalid."}), 400
+    if not isinstance(answer, str) or len(answer) > 8000:
+        return jsonify({"error": "Answers must be text no longer than 8,000 characters."}), 400
+
+    student_id = ensure_student()
+    with database_connection() as connection:
+        attempt = execute(
+            connection,
+            "SELECT * FROM assessment_attempts WHERE id = ? AND student_id = ?",
+            (attempt_id, student_id),
+        ).fetchone()
+        if not attempt or attempt["status"] != "active":
+            return jsonify({"error": "This assessment is not active. Start a new one."}), 409
+        try:
+            question = get_active_question(attempt)
+        except LookupError as error:
+            return jsonify({"error": str(error)}), 409
+        if question_id != question["id"]:
+            return jsonify({"error": "That question is no longer active."}), 409
+
+        elapsed = time.time() - attempt["question_started_at"]
+        timed_out = bool(payload.get("timed_out"))
+        seconds = app.config["ASSESSMENT_SECONDS"]
+        if timed_out and elapsed < seconds - 2:
+            return jsonify({"error": "The timer has not expired yet."}), 400
+        if elapsed > seconds + 1:
+            timed_out = True
+
+        if question["kind"] == "mcq":
+            correct = not timed_out and answer == question["answer"]
+            feedback = (
+                question["explanation"] if correct
+                else "The correct answer is: {}. {}".format(
+                    question["answer"], question["explanation"]
+                )
+            )
+        else:
+            correct, feedback = (
+                evaluate_code(question, answer) if not timed_out
+                else (False, "Time is up. Review the hint and try the concept again.")
+            )
+        if timed_out:
+            feedback = "Time is up. " + feedback
+
+        difficulty = attempt["difficulty"]
+        points = DIFFICULTY_POINTS[difficulty]
+        earned_points = points if correct else 0
+        question_index = attempt["question_index"]
+        topic_stats_data = json.loads(attempt["topic_stats_json"])
+        for topic_name in TOPICS:
+            topic_stats_data.setdefault(topic_name, {"correct": 0, "total": 0})
+        topic = question["topic"]
+        topic_stats_data[topic]["total"] += 1
+        topic_stats_data[topic]["correct"] += int(correct)
+        answers = json.loads(attempt["answers_json"])
+        answers.append({
+            "question_id": question["id"],
+            "topic": topic,
+            "difficulty": difficulty,
+            "answer": answer,
+            "correct": correct,
+            "timed_out": timed_out,
+            "elapsed_seconds": max(0, min(seconds, round(elapsed))),
+        })
+        score_points = attempt["score_points"] + earned_points
+        max_points = attempt["max_points"] + points
+        next_index = question_index + 1
+        finished = next_index >= app.config["ASSESSMENT_QUESTION_COUNT"]
+        next_difficulty = difficulty
+        if correct and difficulty != "Hard":
+            next_difficulty = DIFFICULTIES[DIFFICULTIES.index(difficulty) + 1]
+        elif not correct and difficulty != "Easy":
+            next_difficulty = DIFFICULTIES[DIFFICULTIES.index(difficulty) - 1]
+
+        next_question = None
+        next_question_started = time.time()
+        used_ids = {item["question_id"] for item in answers}
+        if not finished:
+            selected_topic = next_topic(topic_stats_data, used_ids)
+            try:
+                next_question = question_for(
+                    selected_topic, next_difficulty, used_ids
+                )
+            except LookupError as error:
+                return jsonify({"error": str(error)}), 409
+            next_difficulty = next_question["difficulty"]
+        updated = execute(
+            connection,
+            """UPDATE assessment_attempts
+               SET status = ?, question_index = ?, difficulty = ?, question_id = ?,
+                   question_started_at = ?, score_points = ?, max_points = ?,
+                   answers_json = ?, topic_stats_json = ?
+               WHERE id = ? AND student_id = ? AND status = 'active' AND question_index = ?""",
+            (
+                "completed" if finished else "active",
+                next_index,
+                next_difficulty,
+                next_question["id"] if next_question else question["id"],
+                next_question_started,
+                score_points,
+                max_points,
+                json.dumps(answers),
+                json.dumps(topic_stats_data),
+                attempt_id,
+                student_id,
+                question_index,
+            ),
+        )
+        if updated.rowcount != 1:
+            return jsonify({"error": "This answer was already submitted. Refresh the assessment."}), 409
+        execute(
+            connection,
+            "DELETE FROM assessment_answer_drafts WHERE attempt_id = ? AND question_index = ?",
+            (attempt_id, question_index),
+        )
+
+        response = {
+            "correct": correct,
+            "feedback": feedback,
+            "timed_out": timed_out,
+            "points_earned": earned_points,
+            "next_difficulty": next_difficulty,
+            "finished": finished,
+        }
+        if finished:
+            percentage = round(score_points / max_points * 100) if max_points else 0
+            level = skill_level(percentage)
+            scores = topic_scores(topic_stats_data)
+            weak_topics, strong_topics = analyze_recommendations(scores)
+            correct_count = sum(int(item["correct"]) for item in answers)
+            recommendation_topics = weak_topics or [
+                topic_name
+                for topic_name, score in sorted(
+                    (
+                        (topic_name, value)
+                        for topic_name, value in scores.items()
+                        if value is not None
+                    ),
+                    key=lambda item: item[1],
+                )[:2]
+            ]
+            recommendations = [
+                {
+                    "topic": topic_name,
+                    "accuracy": scores[topic_name],
+                    "practice_task": DAILY_TASKS[topic_name][0],
+                }
+                for topic_name in recommendation_topics
+            ]
+            previous = execute(
+                connection,
+                """SELECT topic_scores_json FROM assessments WHERE student_id = ?
+                   ORDER BY created_at DESC LIMIT 1""",
+                (student_id,),
+            ).fetchone()
+            previous_scores = json.loads(previous["topic_scores_json"]) if previous else {}
+            improvement = {
+                topic: scores[topic] - previous_scores[topic]
+                for topic in TOPICS
+                if scores[topic] is not None and previous_scores.get(topic) is not None
+            }
+            execute(
+                connection,
+                """INSERT INTO assessments
+                   (id, student_id, score_points, max_points, percentage, level,
+                    topic_scores_json, question_count, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    str(uuid.uuid4()), student_id, score_points, max_points,
+                    percentage, level, json.dumps(scores), len(answers), timestamp(),
+                ),
+            )
+            execute(
+                connection,
+                "UPDATE students SET current_level = ? WHERE id = ?",
+                ({"Beginner": "Easy", "Intermediate": "Medium", "Advanced": "Hard"}[level], student_id),
+            )
+            streak = record_activity(connection, student_id, 15)
+            response["result"] = {
+                "percentage": percentage,
+                "accuracy_percent": round(correct_count / len(answers) * 100),
+                "correct_count": correct_count,
+                "question_count": len(answers),
+                "completion_seconds": sum(
+                    item["elapsed_seconds"] for item in answers
+                ),
+                "score_points": score_points,
+                "max_points": max_points,
+                "level": level,
+                "topic_scores": scores,
+                "topic_analysis": {
+                    topic_name: {
+                        "accuracy": scores[topic_name],
+                        "answered": topic_stats_data[topic_name]["total"],
+                        "correct": topic_stats_data[topic_name]["correct"],
+                    }
+                    for topic_name in TOPICS
+                },
+                "weak_topics": weak_topics,
+                "strong_topics": strong_topics,
+                "recommendations": recommendations,
+                "improvement": improvement,
+                "streak": streak,
+                "xp_earned": 15,
+            }
+        else:
+            response["question"] = public_question(next_question, next_index)
+
+    return jsonify(response)
+
+
+@app.route("/daily-task/complete", methods=["POST"])
+def complete_daily_task():
+    student_id = ensure_student()
+    with database_connection() as connection:
+        task = execute(
+            connection,
+            "SELECT id, completed_at FROM daily_tasks WHERE student_id = ? AND task_date = ?",
+            (student_id, today()),
+        ).fetchone()
+        if not task:
+            return jsonify({"error": "There is no learning task to complete yet."}), 404
+        if task["completed_at"]:
+            flash("Today's learning task is already complete.", "info")
+        else:
+            execute(
+                connection,
+                "UPDATE daily_tasks SET completed_at = ? WHERE id = ? AND completed_at IS NULL",
+                (timestamp(), task["id"]),
+            )
+            record_activity(connection, student_id, 10)
+            flash("Daily learning task complete — 10 XP earned.", "success")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/api/assistant", methods=["POST"])
+def coding_assistant():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Send the assistant request as JSON."}), 400
+    if payload.get("consent") is not True:
+        return jsonify({"error": "Confirm before sending code to the configured AI provider."}), 400
+    language = payload.get("language")
+    if language not in {"Python", "Java", "C"}:
+        return jsonify({"error": "Choose Python, Java, or C."}), 400
+    mode = payload.get("mode")
+    if mode not in {"hint", "explain", "optimize", "steps"}:
+        return jsonify({"error": "Choose a supported assistant action."}), 400
+    code = payload.get("code", "")
+    if not isinstance(code, str) or len(code) > 8000:
+        return jsonify({"error": "Code must be text no longer than 8,000 characters."}), 400
+    error_message = payload.get("error", "")
+    if not isinstance(error_message, str) or len(error_message) > 2000:
+        return jsonify({"error": "Error details must be text no longer than 2,000 characters."}), 400
+
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        return jsonify({
+            "error": "The AI assistant is not configured. Set OPENAI_API_KEY on the server."
+        }), 503
+
+    prompts = {
+        "hint": "Give one progressive hint. Do not reveal the full solution.",
+        "explain": "Explain the code's behavior and any reported error in beginner-friendly language.",
+        "optimize": "Suggest a more efficient approach, explain complexity, and avoid rewriting the whole solution.",
+        "steps": "Explain the code step by step in concise beginner-friendly language.",
+    }
+    challenge_id = payload.get("challenge_id")
+    challenge = (
+        find_code_challenge(challenge_id)
+        if isinstance(challenge_id, int) else None
+    )
+    challenge_context = (
+        "{}: {}".format(challenge["title"], challenge["description"])
+        if challenge else "No challenge description was provided."
+    )
+    user_content = (
+        "Language: {}\nTask: {}\nRequested help: {}\nError: {}\nCode:\n{}"
+    ).format(language, challenge_context, prompts[mode], error_message or "None", code)
+    endpoint = os.environ.get(
+        "OPENAI_API_BASE", "https://api.openai.com/v1/chat/completions"
+    )
+    if urlsplit(endpoint).scheme != "https":
+        return jsonify({"error": "The configured AI endpoint must use HTTPS."}), 500
+    body = json.dumps({
+        "model": os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are a careful programming tutor. Never claim code was run. "
+                    "Do not repeat or expose credentials or secrets found in user code. "
+                    "Focus on the requested help and do not provide harmful instructions."
+                ),
+            },
+            {"role": "user", "content": user_content},
+        ],
+        "temperature": 0.3,
+    }).encode("utf-8")
+    provider_request = Request(
+        endpoint,
+        data=body,
+        headers={
+            "Authorization": "Bearer " + api_key,
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(provider_request, timeout=20) as response:
+            provider_payload = json.loads(response.read(100_000).decode("utf-8"))
+    except HTTPError as error:
+        app.logger.error("AI provider returned HTTP %s", error.code)
+        return jsonify({"error": "The configured AI provider rejected the request."}), 502
+    except URLError:
+        app.logger.exception("Unable to reach the configured AI provider")
+        return jsonify({"error": "The AI provider could not be reached. Try again shortly."}), 502
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        app.logger.exception("The configured AI provider returned invalid JSON")
+        return jsonify({"error": "The AI provider returned an unreadable response."}), 502
+
+    try:
+        reply = provider_payload["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        app.logger.error("AI provider response did not contain a message")
+        return jsonify({"error": "The AI provider returned an incomplete response."}), 502
+    if not isinstance(reply, str) or not reply.strip():
+        return jsonify({"error": "The AI provider returned an empty response."}), 502
+    return jsonify({"reply": reply[:8000]})
 
 
 @app.route("/logout")

@@ -1,40 +1,30 @@
 {% extends "base.html" %}
-{% block title %}CodePath - Practice with purpose{% endblock %}
+{% block title %}CodePath — Your coding journey, made personal{% endblock %}
 {% block content %}
 <section class="hero">
     <div class="hero-copy">
-        <div class="eyebrow"><span></span> A calmer way to get better at coding</div>
-        <h1>Make your next<br>coding concept <em>click.</em></h1>
-        <p>Learn a concept, practice it with guided challenges, and find the next step that fits your level. Built for curious students—not just competitive coders.</p>
+        <div class="eyebrow"><span></span> A clearer way to learn to code</div>
+        <h1><span>Your Coding Journey.</span><span>Your Intelligence.</span><em>Your Path.</em></h1>
+        <p>Build real coding confidence with adaptive assessments, focused practice, and a learning path that responds to what you know today.</p>
         <div class="hero-actions">
-            <a class="button button-primary" href="{{ url_for('register') }}">Build my learning path <span aria-hidden="true">→</span></a>
-            <a class="button button-ghost" href="{{ url_for('assessment') }}">Take skill assessment <span aria-hidden="true">→</span></a>
-            <a class="text-link" href="#how-it-works">See how it works <span aria-hidden="true">↓</span></a>
+            <a class="button button-primary" href="{{ url_for('assessment') }}">Start assessment <span aria-hidden="true">→</span></a>
+            <a class="button button-ghost" href="{{ url_for('recommendations') }}">Explore learning path <span aria-hidden="true">↗</span></a>
         </div>
         <div class="hero-note">
             <span class="hero-note-icon" aria-hidden="true">✦</span>
-            <div><strong>Start where you are</strong><small>No experience needed. Just one small step.</small></div>
+            <div><strong>Built around your progress</strong><small>Recommendations come from your assessment and practice history.</small></div>
         </div>
     </div>
-    <div class="hero-visual" aria-label="Coding challenge preview">
-        <div class="glow glow-one"></div>
-        <div class="glow glow-two"></div>
+    <div class="hero-visual" aria-label="An adaptive coding practice preview">
+        <div class="hero-orbit hero-orbit-one" aria-hidden="true"></div>
+        <div class="hero-orbit hero-orbit-two" aria-hidden="true"></div>
         <span class="floating-key key-one" aria-hidden="true">01</span>
         <span class="floating-key key-two" aria-hidden="true">{ }</span>
-        <span class="floating-key key-three" aria-hidden="true">&&</span>
-        <div class="code-companion" aria-label="Byte, your coding companion">
-            <div class="companion-speech"><span>BYTE</span> Ready to solve?</div>
-            <div class="companion-ears"></div>
-            <div class="companion-face">
-                <i class="companion-eye left"></i>
-                <i class="companion-eye right"></i>
-                <i class="companion-smile"></i>
-            </div>
-        </div>
+        <span class="floating-key key-three" aria-hidden="true">→</span>
         <div class="code-window">
             <div class="window-bar">
                 <div class="window-dots"><i></i><i></i><i></i></div>
-                <div class="window-file">challenge.py</div>
+                <div class="window-file">practice.py</div>
                 <div class="window-status">Python</div>
             </div>
             <div class="code-body">
@@ -44,59 +34,92 @@
         <span class="keyword">return</span> <span class="number">None</span>
     <span class="keyword">return</span> <span class="function">max</span>(numbers)
 
-<span class="comment"># Test your solution</span></code></pre>
+<span class="comment"># Start with one clear idea</span></code></pre>
             </div>
             <div class="challenge-status">
-                <span><i></i> GUIDED EXAMPLE</span>
-                <strong>One idea at a time</strong>
+                <span><i></i> FOCUSED PRACTICE</span>
+                <strong>One concept at a time</strong>
             </div>
         </div>
+        <aside class="insight-card">
+            <span class="insight-indicator" aria-hidden="true"></span>
+            <div><span>LEARNING ENGINE</span><strong>Practice with purpose</strong><small>Adaptive · topic-aware · evidence-led</small></div>
+        </aside>
     </div>
 </section>
 
-<section class="path-strip" aria-label="Learning path highlights">
-    <div><strong>{{ language_count }}</strong><span>Languages to explore</span></div>
-    <div><strong>3</strong><span>Skill levels</span></div>
+<section class="path-strip" aria-label="Platform capabilities">
     <div><strong>{{ challenge_count }}</strong><span>Practice challenges</span></div>
-    <p><span class="pulse-dot"></span> Small, steady practice beats cramming</p>
+    <div><strong>{{ language_count }}</strong><span>Solution languages</span></div>
+    <div><strong>{{ level_count }}</strong><span>Assessment levels</span></div>
+    <p><span class="pulse-dot"></span> Progress is measured from your work</p>
 </section>
 
 <section class="learning-section" id="how-it-works">
     <div class="section-intro">
-        <span class="step-label">A STUDY FLOW THAT MAKES SENSE</span>
-        <h2>From “I’m stuck”<br>to “I’ve got this.”</h2>
-        <p>Turn learning to code into a repeatable routine. Your path stays clear, even when the concepts get harder.</p>
+        <span class="step-label">HOW IT WORKS</span>
+        <h2>Make the next step obvious.</h2>
+        <p>A focused loop takes you from understanding your skills to practicing the concepts that matter next.</p>
     </div>
     <div class="learning-steps">
         <article class="learning-step">
             <span class="step-number">01</span>
             <div class="step-icon step-icon-violet" aria-hidden="true">◎</div>
-            <h3>Find your starting point</h3>
-            <p>A quick skills check helps you pick a level without the guesswork.</p>
+            <h3>See where you are</h3>
+            <p>Take an adaptive assessment that adjusts as you answer.</p>
         </article>
         <article class="learning-step">
             <span class="step-number">02</span>
             <div class="step-icon step-icon-cyan" aria-hidden="true">{ }</div>
-            <h3>Practice with purpose</h3>
-            <p>Choose exam-style or real-world questions across useful topics.</p>
+            <h3>Practice what matters</h3>
+            <p>Use your topic results to choose a relevant coding challenge.</p>
         </article>
         <article class="learning-step">
             <span class="step-number">03</span>
             <div class="step-icon step-icon-gold" aria-hidden="true">↗</div>
-            <h3>Understand the why</h3>
-            <p>Compare solutions in five languages and follow a plain-language walkthrough.</p>
+            <h3>Track real progress</h3>
+            <p>Review saved results, daily activity, and the next step in your roadmap.</p>
         </article>
     </div>
 </section>
 
-<section class="topic-section" id="features">
+<section class="feature-section" id="features">
+    <div class="feature-section-heading">
+        <span class="step-label">A BETTER WAY TO BUILD SKILL</span>
+        <h2>Personal learning, grounded in your work.</h2>
+        <p>No invented scores or one-size-fits-all streaks. Your dashboard grows from what you actually complete.</p>
+    </div>
+    <div class="feature-grid">
+        <article class="feature-card">
+            <span class="feature-card-index">01 / ASSESS</span>
+            <div class="feature-card-icon" aria-hidden="true">⌁</div>
+            <h3>Adaptive by design</h3>
+            <p>Question difficulty and topic selection respond to your answers, then save an evidence-based skill profile.</p>
+            <a href="{{ url_for('assessment') }}">Start an assessment <span aria-hidden="true">→</span></a>
+        </article>
+        <article class="feature-card">
+            <span class="feature-card-index">02 / PRACTICE</span>
+            <div class="feature-card-icon feature-card-icon-cyan" aria-hidden="true">&lt;/&gt;</div>
+            <h3>A roadmap that makes sense</h3>
+            <p>Turn stronger and weaker topics into clear next steps, daily practice, and milestones you earn.</p>
+            <a href="{{ url_for('recommendations') }}">Explore challenges <span aria-hidden="true">→</span></a>
+        </article>
+        <article class="feature-card">
+            <span class="feature-card-index">03 / UNDERSTAND</span>
+            <div class="feature-card-icon feature-card-icon-blue" aria-hidden="true">✳</div>
+            <h3>Help, with transparency</h3>
+            <p>Compare guided solutions in five languages. The optional coding tutor only responds when a real AI provider is configured.</p>
+            <a href="{{ url_for('challenge', question_id=0) }}">See a guided challenge <span aria-hidden="true">→</span></a>
+        </article>
+    </div>
+</section>
+
+<section class="personalization-band">
     <div>
-        <span class="step-label">YOUR TOOLKIT</span>
-        <h2>Useful skills, one topic at a time.</h2>
+        <span class="step-label">WHY PERSONALIZED LEARNING</span>
+        <h2>Learn at your pace.<br>Build on what you know.</h2>
     </div>
-    <div class="topic-chips" aria-label="Available coding topics">
-        <span>Logic</span><span>Loops</span><span>Arrays</span><span>Strings</span>
-        <span>Searching</span><span>Sorting</span><span>Functions</span><span>Real-world data</span>
-    </div>
+    <p>Every learner starts somewhere different. CodePath turns your own assessment answers and completed practice into a practical next step—so you can spend less time guessing and more time learning.</p>
+    <a class="button button-primary" href="{{ url_for('assessment') }}">Find your starting point <span aria-hidden="true">→</span></a>
 </section>
 {% endblock %}
